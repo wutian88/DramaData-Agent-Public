@@ -1,0 +1,549 @@
+{
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "name",
+      "version",
+      "display_name",
+      "synonyms",
+      "definition",
+      "grain",
+      "entity_key",
+      "distinct_metric",
+      "numerator",
+      "denominator",
+      "time_additivity",
+      "reaggregation_rule",
+      "dimensions_allowed",
+      "legal_joins",
+      "filters",
+      "observation_window",
+      "attribution",
+      "caveats",
+      "owner",
+      "test_cases",
+      "components",
+      "strategy"
+    ],
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "display_name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "synonyms": {
+        "type": "array"
+      },
+      "definition": {
+        "type": "string",
+        "minLength": 1
+      },
+      "grain": {
+        "type": "string",
+        "minLength": 1
+      },
+      "entity_key": {
+        "type": "string",
+        "minLength": 1
+      },
+      "distinct_metric": {
+        "type": "boolean"
+      },
+      "numerator": {
+        "type": "object",
+        "required": [
+          "expr",
+          "source"
+        ],
+        "properties": {
+          "expr": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "denominator": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "object",
+            "required": [
+              "expr",
+              "source"
+            ],
+            "properties": {
+              "expr": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "time_additivity": {
+        "enum": [
+          "additive",
+          "non_additive",
+          "semi_additive"
+        ]
+      },
+      "reaggregation_rule": {
+        "type": "string",
+        "minLength": 1
+      },
+      "dimensions_allowed": {
+        "type": "array",
+        "items": {
+          "enum": [
+            "dt",
+            "install_channel",
+            "install_campaign",
+            "channel",
+            "campaign"
+          ]
+        },
+        "uniqueItems": true
+      },
+      "legal_joins": {
+        "type": "array"
+      },
+      "filters": {
+        "type": "array"
+      },
+      "observation_window": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "attribution": {},
+      "caveats": {
+        "type": "string",
+        "minLength": 1
+      },
+      "owner": {
+        "type": "string",
+        "minLength": 1
+      },
+      "test_cases": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "required": [
+            "start",
+            "end",
+            "expected_source"
+          ],
+          "properties": {
+            "start": {
+              "type": "string",
+              "format": "date"
+            },
+            "end": {
+              "type": "string",
+              "format": "date"
+            },
+            "expected_source": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      "components": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "expr",
+            "source"
+          ],
+          "properties": {
+            "expr": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "strategy": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "aggregate"
+              },
+              "date_column": {
+                "enum": [
+                  "dt",
+                  "install_date"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "date_column"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "ratio"
+              },
+              "numerator_metric": {
+                "type": "string"
+              },
+              "denominator_metric": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "numerator_metric",
+              "denominator_metric"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "same_source_ratio"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "net_difference"
+              },
+              "gross_metric": {
+                "type": "string"
+              },
+              "refund_metric": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "gross_metric",
+              "refund_metric"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "retention"
+              },
+              "day": {
+                "enum": [
+                  1,
+                  7
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "day"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "cohort_roas"
+              },
+              "gross_metric": {
+                "type": "string"
+              },
+              "refund_metric": {
+                "type": "string"
+              },
+              "ad_metric": {
+                "type": "string"
+              },
+              "spend_metric": {
+                "type": "string"
+              },
+              "window_days": {
+                "const": 7
+              }
+            },
+            "required": [
+              "kind",
+              "gross_metric",
+              "refund_metric",
+              "ad_metric",
+              "spend_metric",
+              "window_days"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "active_payer_ratio"
+              },
+              "numerator_metric": {
+                "type": "string"
+              },
+              "denominator_metric": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "numerator_metric",
+              "denominator_metric"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "user_event_intersection_ratio"
+              },
+              "denominator_event": {
+                "const": "play"
+              },
+              "numerator_event": {
+                "const": "unlock"
+              }
+            },
+            "required": [
+              "kind",
+              "denominator_event",
+              "numerator_event"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "active_population_revenue_per_user"
+              },
+              "net_metric": {
+                "const": "net_pay_revenue"
+              },
+              "ad_metric": {
+                "const": "ad_revenue"
+              }
+            },
+            "required": [
+              "kind",
+              "net_metric",
+              "ad_metric"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "derived_offset"
+              },
+              "base_metric": {
+                "const": "roas_d7"
+              },
+              "offset": {
+                "const": -1
+              }
+            },
+            "required": [
+              "kind",
+              "base_metric",
+              "offset"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "result_type": {
+        "enum": [
+          "count",
+          "money",
+          "ratio"
+        ]
+      },
+      "query_constraints": {
+        "type": "object",
+        "required": [
+          "max_query_days",
+          "maturity_lag_days",
+          "max_scan_days"
+        ],
+        "properties": {
+          "max_query_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 93
+          },
+          "maturity_lag_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 93
+          },
+          "max_scan_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 93
+          }
+        },
+        "additionalProperties": false
+      },
+      "dimension_semantics": {
+        "type": "object",
+        "required": [
+          "dt",
+          "install_channel",
+          "install_campaign"
+        ],
+        "properties": {
+          "dt": {
+            "type": "object",
+            "required": [
+              "time_basis",
+              "source",
+              "display_name",
+              "additivity"
+            ],
+            "properties": {
+              "time_basis": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1
+              },
+              "display_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "additivity": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "install_channel": {
+            "type": "object",
+            "required": [
+              "time_basis",
+              "source",
+              "display_name",
+              "additivity"
+            ],
+            "properties": {
+              "time_basis": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1
+              },
+              "display_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "additivity": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "install_campaign": {
+            "type": "object",
+            "required": [
+              "time_basis",
+              "source",
+              "display_name",
+              "additivity"
+            ],
+            "properties": {
+              "time_basis": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1
+              },
+              "display_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "additivity": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "additionalProperties": false,
+    "allOf": [
+      {
+        "if": {
+          "properties": {
+            "name": {
+              "enum": [
+                "play_count",
+                "unlock_rate",
+                "arpu",
+                "arppu",
+                "ctr",
+                "retention_d7",
+                "roi_d7"
+              ]
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "result_type",
+            "query_constraints",
+            "dimension_semantics"
+          ]
+        }
+      }
+    ]
+  }
+}

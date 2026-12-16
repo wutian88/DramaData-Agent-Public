@@ -1,0 +1,7 @@
+<?xml version="1.0"?><configuration>
+<property><name>fs.defaultFS</name><value>hdfs://namenode:8020</value></property>
+<property><name>hadoop.proxyuser.root.hosts</name><value>*</value></property>
+<property><name>hadoop.proxyuser.root.groups</name><value>*</value></property>
+<property><name>hadoop.user.group.static.mapping.overrides</name><value>reader=readers;warehouse=writers,readers;hive=writers</value></property>
+<property><name>fs.permissions.umask-mode</name><value>077</value></property>
+</configuration>

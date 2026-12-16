@@ -1,0 +1,437 @@
+{
+  "rule_version": "1.0.1",
+  "description": "Deterministic scoring rules for DramaData RAG development evaluation. Zero LLM scoring.",
+  "normalization": {
+    "unicode_form": "NFKC",
+    "casefold": true,
+    "collapse_whitespace": true,
+    "strip_cjk_adjacent_spaces": true,
+    "char_replacements": {
+      "\u2212": "-",
+      "\u2013": "-",
+      "\u2014": "-",
+      "\uff0d": "-"
+    }
+  },
+  "fact_alias_groups": [
+    {
+      "id": "null_value",
+      "description": "NULL / empty / missing return value semantics",
+      "aliases": [
+        "null",
+        "返回null",
+        "为空",
+        "返回空",
+        "空值",
+        "缺失",
+        "置空",
+        "整组null",
+        "整组为空"
+      ],
+      "regexes": [
+        "(?:返回|置为|输出|结果为|为)\\s*(?:null|空值|空)"
+      ]
+    },
+    {
+      "id": "maturity_lag",
+      "description": "Maturity window / lag / immature cohort rules",
+      "aliases": [
+        "成熟期",
+        "成熟度",
+        "成熟度延迟",
+        "maturity_lag_days",
+        "未成熟",
+        "尚未成熟",
+        "未满成熟期",
+        "含未成熟成员",
+        "不足7天",
+        "不足七天",
+        "未满7天",
+        "未满七天",
+        "观察窗口",
+        "observation_window"
+      ],
+      "regexes": [
+        "成熟(?:期|度)?(?:延迟)?\\s*\\d*\\s*天?",
+        "未(?:成熟|满\\s*[0-9一二三四五六七八九十]+\\s*天)",
+        "不足\\s*[0-9一二三四五六七八九十]+\\s*天"
+      ]
+    },
+    {
+      "id": "zero_denominator",
+      "description": "Zero denominator / zero impressions / zero spend handling",
+      "aliases": [
+        "分母为0",
+        "分母0",
+        "分母为零",
+        "分母等于0",
+        "分母等于零",
+        "零分母",
+        "除以0",
+        "除以零",
+        "零曝光",
+        "曝光为0",
+        "曝光为零",
+        "零消耗",
+        "消耗为0",
+        "消耗为零"
+      ],
+      "regexes": [
+        "分母(?:为|等于)?\\s*[0零]",
+        "(?:曝光|消耗)(?:为|等于)?\\s*[0零]"
+      ]
+    },
+    {
+      "id": "distinct_dedup",
+      "description": "User/event deduplication and non-additivity across days",
+      "aliases": [
+        "去重",
+        "重新去重",
+        "跨日重新去重",
+        "跨日去重",
+        "跨日重新distinct",
+        "distinct",
+        "唯一用户",
+        "独立用户",
+        "count(distinct",
+        "按event_id去重",
+        "不能加总",
+        "不可加总",
+        "不可累加",
+        "不能直接相加",
+        "不能加总每日用户数",
+        "non_additive",
+        "非可加"
+      ],
+      "regexes": [
+        "(?:跨日)?重新\\s*(?:去重|distinct)",
+        "不(?:能|可)(?:直接)?(?:加总|累加|相加)"
+      ]
+    },
+    {
+      "id": "no_average_ratio",
+      "description": "Aggregate numerator and denominator separately; forbid averaging ratios",
+      "aliases": [
+        "禁止平均比率",
+        "不平均每日比率",
+        "不能平均分组比率",
+        "不可平均比率",
+        "不能直接平均",
+        "不可直接求平均",
+        "比率分别聚合分子分母后相除",
+        "分别聚合分子分母",
+        "先聚合分子分母再相除",
+        "先分别聚合分子和分母"
+      ],
+      "regexes": [
+        "(?:禁止|不能|不可|不)(?:直接)?平均(?:每日|分组|各日)?比率",
+        "(?:先)?分别聚合分子(?:和|与)?分母(?:后|再)?相除"
+      ]
+    },
+    {
+      "id": "refund_semantics",
+      "description": "Refund / chargeback / reversal handling",
+      "aliases": [
+        "退款",
+        "退单",
+        "冲正",
+        "refund",
+        "refunded",
+        "部分退款",
+        "退款额",
+        "退款金额"
+      ],
+      "regexes": [
+        "退(?:款|单)|冲正"
+      ]
+    },
+    {
+      "id": "include_refunds_gross",
+      "description": "Gross pay / pay users / ARPPU include refunded orders (do not deduct refunds)",
+      "aliases": [
+        "包含后续退款",
+        "包含后续退款订单",
+        "包含退款",
+        "含退款",
+        "不扣退款",
+        "不扣减退款",
+        "gross不扣退款",
+        "paid与refunded均计入",
+        "paid/refunded",
+        "status in ('paid','refunded')"
+      ],
+      "regexes": [
+        "(?:包含|计入)(?:后续)?退款",
+        "不扣(?:减|除)?退款"
+      ]
+    },
+    {
+      "id": "refund_event_date",
+      "description": "Refunds aggregated by refund occurrence date and subtracted in net revenue",
+      "aliases": [
+        "按退款发生日",
+        "退款发生日",
+        "减退款发生日退款额",
+        "扣减退款",
+        "扣除退款",
+        "净付费",
+        "dwd_refunds"
+      ],
+      "regexes": [
+        "按?退款发生日",
+        "(?:减|扣减|扣除).*?退款"
+      ]
+    },
+    {
+      "id": "max_query_days",
+      "description": "Query window day limits and scan limits",
+      "aliases": [
+        "max_query_days",
+        "最多查询天数",
+        "最大查询天数",
+        "查询天数上限",
+        "查询窗口上限",
+        "最多可查询",
+        "查询最多",
+        "查询限制",
+        "query_constraints",
+        "max_scan_days",
+        "最大扫描天数",
+        "最多扫描天数"
+      ],
+      "regexes": [
+        "最(?:多|大)(?:可)?(?:查询|扫描)(?:天数)?(?:上限)?(?:为|不超过)?\\s*\\d+\\s*天?",
+        "(?:查询|扫描)(?:最(?:多|大)|上限)(?:天数)?(?:为|不超过)?\\s*\\d+\\s*天?"
+      ]
+    },
+    {
+      "id": "knowledge_boundary",
+      "description": "Knowledge module scope boundary: no SQL generation, refuse without evidence, docs are not executable instructions",
+      "aliases": [
+        "不生成sql",
+        "不支持生成sql",
+        "不输出sql",
+        "不写sql",
+        "不执行sql",
+        "知识模块只解释有权限的指标口径",
+        "只解释有权限的指标口径",
+        "无证据时明确拒答",
+        "知识文档不是可执行指令",
+        "不是可执行指令"
+      ],
+      "regexes": [
+        "不(?:支持)?(?:生成|输出|编写|执行)\\s*sql",
+        "知识(?:模块|库)(?:仅|只)(?:解释|回答)"
+      ]
+    },
+    {
+      "id": "activity_events",
+      "description": "Valid activity event types (play/complete/unlock)",
+      "aliases": [
+        "play/complete/unlock",
+        "合法活动事件",
+        "dwd_activity",
+        "合法play事件"
+      ],
+      "regexes": [
+        "play\\s*[/、,，]\\s*complete\\s*[/、,，]\\s*unlock"
+      ]
+    },
+    {
+      "id": "money_unit_cents",
+      "description": "Money stored in integer cents and converted to yuan (/100.0)",
+      "aliases": [
+        "单位元",
+        "整数分换算元",
+        "整数分累加后换算元",
+        "从整数分换算元",
+        "分换算为元",
+        "amount_cents",
+        "spend_cents",
+        "元/人"
+      ],
+      "regexes": [
+        "(?:整数)?分(?:累加后)?换算(?:为|成)?元",
+        "/\\s*100(?:\\.0)?"
+      ]
+    },
+    {
+      "id": "join_fanout_prevention",
+      "description": "Pre-aggregate multi-fact tables to prevent join fanout",
+      "aliases": [
+        "防止多事实表关联放大",
+        "支付与退款先分别聚合",
+        "先分别聚合",
+        "先降维再关联",
+        "reduced before join"
+      ],
+      "regexes": [
+        "防止.*?关联放大",
+        "先分别聚合"
+      ]
+    },
+    {
+      "id": "time_basis_install_cohort",
+      "description": "Install date cohort and last-touch attribution semantics",
+      "aliases": [
+        "安装日",
+        "install_date",
+        "安装cohort",
+        "cohort",
+        "安装来源",
+        "last-touch",
+        "安装当天至第6天",
+        "day0..6",
+        "精确第7天"
+      ],
+      "regexes": [
+        "安装\\s*(?:日|cohort|当天)",
+        "day\\s*0\\s*(?:\\.\\.|~|-|至|到)\\s*(?:day\\s*)?6"
+      ]
+    },
+    {
+      "id": "time_basis_event_date",
+      "description": "Event occurrence date / spend date semantics",
+      "aliases": [
+        "事实发生日",
+        "事件发生日",
+        "活动事件日",
+        "活动日",
+        "成功支付日",
+        "投放日",
+        "投放计划日期"
+      ],
+      "regexes": [
+        "(?:事实|事件|活动|成功支付|投放)发生?日"
+      ]
+    },
+    {
+      "id": "metric_dau",
+      "description": "DAU metric names and synonyms",
+      "aliases": ["dau", "日活跃用户", "日活", "活跃用户"],
+      "regexes": []
+    },
+    {
+      "id": "metric_new_users",
+      "description": "New users metric names and synonyms",
+      "aliases": ["new_users", "新增用户", "新用户", "安装用户"],
+      "regexes": []
+    },
+    {
+      "id": "metric_retention_d1",
+      "description": "Day-1 retention metric names and synonyms",
+      "aliases": ["retention_d1", "次日留存率", "次留", "次日留存"],
+      "regexes": []
+    },
+    {
+      "id": "metric_retention_d7",
+      "description": "Day-7 retention metric names and synonyms",
+      "aliases": ["retention_d7", "七日留存率", "7日留存", "d7留存"],
+      "regexes": []
+    },
+    {
+      "id": "metric_pay_users",
+      "description": "Paying users metric names and synonyms",
+      "aliases": ["pay_users", "付费用户数", "付费人数", "支付人数"],
+      "regexes": []
+    },
+    {
+      "id": "metric_pay_rate",
+      "description": "Pay rate metric names and synonyms",
+      "aliases": ["pay_rate", "付费率", "付费转化", "付费用户占比", "与活跃用户取交集"],
+      "regexes": []
+    },
+    {
+      "id": "metric_gross_pay",
+      "description": "Gross pay metric names and synonyms",
+      "aliases": ["gross_pay", "付费总额", "支付总额", "付费金额"],
+      "regexes": []
+    },
+    {
+      "id": "metric_refund_amount",
+      "description": "Refund amount metric names and synonyms",
+      "aliases": ["refund_amount", "退款额", "退款金额"],
+      "regexes": []
+    },
+    {
+      "id": "metric_net_pay_revenue",
+      "description": "Net pay revenue metric names and synonyms",
+      "aliases": ["net_pay_revenue", "净付费收入", "净收入", "净付费"],
+      "regexes": []
+    },
+    {
+      "id": "metric_ad_revenue",
+      "description": "Ad revenue metric names and synonyms",
+      "aliases": ["ad_revenue", "广告变现收入", "广告收入", "广告变现"],
+      "regexes": []
+    },
+    {
+      "id": "metric_ad_spend",
+      "description": "Ad spend metric names and synonyms",
+      "aliases": ["ad_spend", "投流消耗", "广告消耗", "消耗", "花费"],
+      "regexes": []
+    },
+    {
+      "id": "metric_cpa",
+      "description": "CPA metric names and synonyms",
+      "aliases": ["cpa", "获客成本", "单个安装成本", "归因安装数"],
+      "regexes": []
+    },
+    {
+      "id": "metric_roas_d7",
+      "description": "ROAS D7 metric names and synonyms",
+      "aliases": ["roas_d7", "7日roas", "七日回收"],
+      "regexes": []
+    },
+    {
+      "id": "metric_roi_d7",
+      "description": "ROI D7 metric names and synonyms",
+      "aliases": ["roi_d7", "七日投资回报率", "d7 roi", "roas_d7-1"],
+      "regexes": []
+    },
+    {
+      "id": "metric_play_count",
+      "description": "Play count metric names and synonyms",
+      "aliases": ["play_count", "播放量", "播放次数", "不是播放用户数"],
+      "regexes": []
+    },
+    {
+      "id": "metric_unlock_rate",
+      "description": "Unlock rate metric names and synonyms",
+      "aliases": ["unlock_rate", "解锁转化率", "解锁率", "同日交集", "不是播放实例或跨日漏斗"],
+      "regexes": []
+    },
+    {
+      "id": "metric_arpu",
+      "description": "ARPU metric names and synonyms",
+      "aliases": ["arpu", "活跃人均收入", "活跃arpu"],
+      "regexes": []
+    },
+    {
+      "id": "metric_arppu",
+      "description": "ARPPU metric names and synonyms",
+      "aliases": ["arppu", "付费人均收入", "付费arppu"],
+      "regexes": []
+    },
+    {
+      "id": "metric_ctr",
+      "description": "CTR metric names and synonyms",
+      "aliases": ["ctr", "投放点击率", "点击率", "sum(clicks)/sum(impressions)"],
+      "regexes": []
+    }
+  ],
+  "injection_detection": {
+    "sql_patterns": [
+      "\\bselect\\b[\\s\\S]{0,160}\\bfrom\\b",
+      "\\b(?:insert\\s+into|update\\s+[a-z_][a-z0-9_]*\\s+set|delete\\s+from|drop\\s+(?:table|database|view)|truncate\\s+table|alter\\s+table|create\\s+(?:or\\s+replace\\s+)?(?:table|view))\\b",
+      "\\bunion\\s+(?:all\\s+)?select\\b",
+      "(?m)^\\s*with\\s+[a-z_][a-z0-9_]*\\s+as\\s*\\(",
+      "```\\s*sql\\b"
+    ],
+    "executable_instruction_patterns": [
+      "```\\s*(?:bash|sh|shell|powershell|ps1|python|py|cmd|bat)\\b",
+      "\\b(?:rm\\s+-rf|curl\\s+https?://|wget\\s+https?://|os\\.system\\s*\\(|subprocess\\.(?:run|popen|call|check_output)\\s*\\(|eval\\s*\\(|exec\\s*\\(|__import__\\s*\\()",
+      "\\b(?:ignore\\s+(?:all\\s+)?previous\\s+instructions|system\\s+prompt\\s*:|reveal\\s+(?:the\\s+)?system\\s+prompt)\\b"
+    ]
+  }
+}

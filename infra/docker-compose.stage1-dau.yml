@@ -1,0 +1,31 @@
+name: dramadata-stage1-dau-pilot
+
+services:
+  dau-postgres:
+    image: postgres:16.4-alpine
+    pull_policy: never
+    container_name: dramadata-stage1-dau-pg
+    environment:
+      POSTGRES_DB: dau_pilot
+      POSTGRES_USER: dau_admin
+      POSTGRES_PASSWORD: ${STAGE1_POSTGRES_PASSWORD:?set STAGE1_POSTGRES_PASSWORD}
+      TZ: UTC
+      PGTZ: UTC
+    ports:
+      - "127.0.0.1:55432:5432"
+    mem_limit: 512m
+    volumes:
+      - "./stage1_dau_init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro"
+      - "dau_pilot_pgdata:/var/lib/postgresql/data"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dau_admin -d dau_pilot"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  dau_pilot_pgdata:
+
+networks:
+  default:
+    name: dramadata-stage1-dau-net

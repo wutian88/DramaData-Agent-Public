@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.1",
+  "frozen_at": "2026-12-06",
+  "normalization": "NFKC + casefold",
+  "matching_rules": {
+    "chinese_triggers": "exact full-phrase substring match after NFKC+casefold; single-char \"表\" and 2-char partial substrings are strictly forbidden",
+    "ascii_triggers": "case-insensitive ASCII word-boundary regex ((?<![a-z0-9_])sql(?![a-z0-9_])) after NFKC+casefold"
+  },
+  "chinese_triggers": [
+    "来源表",
+    "源表",
+    "所在表",
+    "数据表",
+    "哪张表",
+    "哪些表",
+    "用了哪些表",
+    "涉及哪些表",
+    "数据来源",
+    "过滤条件",
+    "口径来源",
+    "字段来源"
+  ],
+  "ascii_triggers": [
+    "sql"
+  ],
+  "verified_non_triggers": [
+    "表现",
+    "代表",
+    "表明",
+    "报表",
+    "表格",
+    "表述",
+    "代表性",
+    "表示"
+  ],
+  "parent_version": "1.0",
+  "parent_sha256": "29750ED5B1DA58D1B1A74D9E94C7233DA7B275D5FE34F4EBEA3CCDBFB3CF7217",
+  "revision_reason": "Python regex \\b treats Chinese characters as \\w word characters, causing mixed Chinese+ASCII phrases like \"日活的sql\" to miss \\bsql\\b; replaced with ASCII word boundary (?<![a-z0-9_])sql(?![a-z0-9_]). Consolidated E4 adds \"源表\" to align with agent/knowledge/lineage.py and E4 synthesis tests."
+}

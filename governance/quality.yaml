@@ -1,0 +1,8 @@
+rules:
+  - {name: user_key, table: dwd_users, kind: unique, columns: [user_id]}
+  - {name: order_key, table: dwd_orders, kind: unique, columns: [order_id]}
+  - {name: refund_key, table: dwd_refunds, kind: unique, columns: [refund_id]}
+  - {name: user_not_null, table: dwd_users, kind: null_rate, column: user_id, max: 0}
+  - {name: order_amount, table: dwd_orders, kind: range, column: amount_cents, min: 0, max: 100000000}
+  - {name: spend_amount, table: dwd_spend, kind: range, column: spend_cents, min: 0, max: 100000000}
+  - {name: activity_volume, table: dwd_activity, kind: daily_change, column: dt, max: 20}

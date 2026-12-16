@@ -1,0 +1,89 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Mock API（本机演示）",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "uvicorn",
+      "args": [
+        "agent.api:create_app",
+        "--factory",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8018"
+      ],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "env": {
+        "STORAGE": "hdfs",
+        "WAREHOUSE_ROOT": "data/warehouse",
+        "ALLOW_DEMO_AUTH": "1",
+        "QUERY_TIMEOUT_SECONDS": "30",
+        "LLM_MODE": "mock"
+      }
+    },
+    {
+      "name": "真实模型 API（本机演示）",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "uvicorn",
+      "args": [
+        "agent.api:create_app",
+        "--factory",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8018"
+      ],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "env": {
+        "STORAGE": "hdfs",
+        "WAREHOUSE_ROOT": "data/warehouse",
+        "ALLOW_DEMO_AUTH": "1",
+        "QUERY_TIMEOUT_SECONDS": "30",
+        "LLM_MODE": "live"
+      },
+      "envFile": "${workspaceFolder}/.env.live"
+    },
+    {
+      "name": "问数页面",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "streamlit",
+      "args": [
+        "run",
+        "app/main.py",
+        "--server.address",
+        "127.0.0.1",
+        "--server.port",
+        "8501"
+      ],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "env": {
+        "AGENT_URL": "http://127.0.0.1:8018"
+      }
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Mock API + 页面",
+      "configurations": [
+        "Mock API（本机演示）",
+        "问数页面"
+      ],
+      "stopAll": true
+    },
+    {
+      "name": "真实模型 API + 页面",
+      "configurations": [
+        "真实模型 API（本机演示）",
+        "问数页面"
+      ],
+      "stopAll": true
+    }
+  ]
+}

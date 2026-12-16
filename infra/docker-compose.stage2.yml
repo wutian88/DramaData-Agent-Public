@@ -1,0 +1,37 @@
+services:
+  application-db:
+    image: postgres:16.4-alpine
+    pull_policy: never
+    environment:
+      POSTGRES_DB: dramadata_app
+      POSTGRES_USER: drama_app_admin
+      POSTGRES_PASSWORD: ${STAGE2_POSTGRES_PASSWORD:?set an isolated PostgreSQL password}
+    ports:
+      - "127.0.0.1:${STAGE2_POSTGRES_PORT:-55435}:5432"
+    volumes:
+      - app_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "drama_app_admin", "-d", "dramadata_app"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    networks: [application]
+
+  knowledge-vector:
+    image: qdrant/qdrant:v1.16.2
+    pull_policy: never
+    environment:
+      QDRANT__SERVICE__API_KEY: ${STAGE2_QDRANT_API_KEY:?set an isolated Qdrant API key}
+    ports:
+      - "127.0.0.1:${STAGE2_QDRANT_PORT:-56335}:6333"
+    volumes:
+      - knowledge_vectors:/qdrant/storage
+    networks: [knowledge]
+
+networks:
+  application: {}
+  knowledge: {}
+
+volumes:
+  app_pgdata: {}
+  knowledge_vectors: {}

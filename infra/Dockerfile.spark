@@ -1,0 +1,13 @@
+FROM apache/spark:3.5.3-python3@sha256:d0f5d63bfbbffdbec08debb4911554ba671a2fa7398374db8db314d80328f576 AS spark
+FROM apache/hive:3.1.3@sha256:d102ba29ad07e93c303894896203a80b903c0001d80221f1cb9fea92dcac06e4 AS hive_client
+FROM python:3.11.11-slim-bookworm@sha256:081075da77b2b55c23c088251026fb69a7b2bf92471e491ff5fd75c192fd38e5
+RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jre-headless bash procps && rm -rf /var/lib/apt/lists/*
+COPY --from=spark /opt/spark /opt/spark
+ENV SPARK_HOME=/opt/spark JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 PYSPARK_PYTHON=/usr/local/bin/python3
+ENV PATH=/opt/spark/bin:$PATH
+RUN pip install --no-cache-dir sqlglot==30.31.0
+COPY --from=hive_client /opt/hive/lib /opt/hive-client-jars
+COPY --from=hive_client /opt/hadoop/share/hadoop/common/lib/commons-collections-*.jar /opt/hive-client-jars/
+COPY spark/verify_clients.py /opt/spark/verify_clients.py
+RUN --network=none /opt/spark/bin/spark-submit /opt/spark/verify_clients.py && rm -rf /tmp/bundled-hive-probe
+RUN groupadd --gid 10001 reader && useradd --uid 10001 --gid reader --create-home reader && groupadd --gid 10002 warehouse && useradd --uid 10002 --gid warehouse --create-home warehouse

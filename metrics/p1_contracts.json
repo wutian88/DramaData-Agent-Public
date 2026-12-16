@@ -1,0 +1,358 @@
+{
+  "play_count": {
+    "strategy": {
+      "kind": "aggregate",
+      "date_column": "dt"
+    },
+    "numerator": {
+      "expr": "COUNT(event_id)",
+      "source": "dwd_activity"
+    },
+    "denominator": null,
+    "components": [],
+    "filters": [
+      "event_type = 'play'"
+    ],
+    "observation_window": null,
+    "dimensions_allowed": [
+      "dt",
+      "install_channel",
+      "install_campaign"
+    ],
+    "query_constraints": {
+      "max_query_days": 93,
+      "maturity_lag_days": 0,
+      "max_scan_days": 93
+    },
+    "result_type": "count",
+    "dimension_semantics": {
+      "dt": {
+        "time_basis": "活动事件日",
+        "source": "dwd_activity.dt",
+        "display_name": "活动日",
+        "additivity": "additive"
+      },
+      "install_channel": {
+        "time_basis": "事实发生日",
+        "source": "dwd_users.install_channel_id",
+        "display_name": "安装渠道",
+        "additivity": "additive"
+      },
+      "install_campaign": {
+        "time_basis": "事实发生日",
+        "source": "dwd_users.install_campaign_id",
+        "display_name": "安装计划",
+        "additivity": "additive"
+      }
+    }
+  },
+  "unlock_rate": {
+    "strategy": {
+      "kind": "user_event_intersection_ratio",
+      "denominator_event": "play",
+      "numerator_event": "unlock"
+    },
+    "numerator": {
+      "expr": "COUNT(DISTINCT user_id)",
+      "source": "dwd_activity"
+    },
+    "denominator": {
+      "expr": "COUNT(DISTINCT user_id)",
+      "source": "dwd_activity"
+    },
+    "components": [],
+    "filters": [],
+    "observation_window": null,
+    "dimensions_allowed": [
+      "dt",
+      "install_channel",
+      "install_campaign"
+    ],
+    "query_constraints": {
+      "max_query_days": 93,
+      "maturity_lag_days": 0,
+      "max_scan_days": 93
+    },
+    "result_type": "ratio",
+    "dimension_semantics": {
+      "dt": {
+        "time_basis": "活动事件日；同日交集/活跃人群收入",
+        "source": "dwd_activity.dt",
+        "display_name": "活动日",
+        "additivity": "non_additive"
+      },
+      "install_channel": {
+        "time_basis": "事实发生日",
+        "source": "dwd_users.install_channel_id",
+        "display_name": "安装渠道",
+        "additivity": "non_additive"
+      },
+      "install_campaign": {
+        "time_basis": "事实发生日",
+        "source": "dwd_users.install_campaign_id",
+        "display_name": "安装计划",
+        "additivity": "non_additive"
+      }
+    }
+  },
+  "arpu": {
+    "strategy": {
+      "kind": "active_population_revenue_per_user",
+      "net_metric": "net_pay_revenue",
+      "ad_metric": "ad_revenue"
+    },
+    "numerator": {
+      "expr": "SUM(amount_cents) / 100.0",
+      "source": "dwd_orders"
+    },
+    "denominator": {
+      "expr": "COUNT(DISTINCT user_id)",
+      "source": "dwd_activity"
+    },
+    "components": [
+      {
+        "expr": "SUM(amount_cents) / 100.0",
+        "source": "dwd_refunds"
+      },
+      {
+        "expr": "SUM(amount_cents) / 100.0",
+        "source": "dwd_ad_revenue"
+      }
+    ],
+    "filters": [],
+    "observation_window": null,
+    "dimensions_allowed": [
+      "dt",
+      "install_channel",
+      "install_campaign"
+    ],
+    "query_constraints": {
+      "max_query_days": 93,
+      "maturity_lag_days": 0,
+      "max_scan_days": 93
+    },
+    "result_type": "money",
+    "dimension_semantics": {
+      "dt": {
+        "time_basis": "活动事件日；同日交集/活跃人群收入",
+        "source": "dwd_activity.dt",
+        "display_name": "活动日",
+        "additivity": "non_additive"
+      },
+      "install_channel": {
+        "time_basis": "事实发生日",
+        "source": "dwd_users.install_channel_id",
+        "display_name": "安装渠道",
+        "additivity": "non_additive"
+      },
+      "install_campaign": {
+        "time_basis": "事实发生日",
+        "source": "dwd_users.install_campaign_id",
+        "display_name": "安装计划",
+        "additivity": "non_additive"
+      }
+    }
+  },
+  "arppu": {
+    "strategy": {
+      "kind": "ratio",
+      "numerator_metric": "gross_pay",
+      "denominator_metric": "pay_users"
+    },
+    "numerator": {
+      "expr": "COALESCE(SUM(amount_cents),0) / 100.0",
+      "source": "dwd_orders"
+    },
+    "denominator": {
+      "expr": "COUNT(DISTINCT CASE WHEN status IN ('paid','refunded') THEN user_id END)",
+      "source": "dwd_orders"
+    },
+    "components": [],
+    "filters": [],
+    "observation_window": null,
+    "dimensions_allowed": [
+      "dt",
+      "install_channel",
+      "install_campaign"
+    ],
+    "query_constraints": {
+      "max_query_days": 93,
+      "maturity_lag_days": 0,
+      "max_scan_days": 93
+    },
+    "result_type": "money",
+    "dimension_semantics": {
+      "dt": {
+        "time_basis": "成功支付日",
+        "source": "dwd_orders.dt",
+        "display_name": "成功支付日",
+        "additivity": "non_additive"
+      },
+      "install_channel": {
+        "time_basis": "成功支付日",
+        "source": "dwd_users.install_channel_id",
+        "display_name": "安装渠道",
+        "additivity": "non_additive"
+      },
+      "install_campaign": {
+        "time_basis": "成功支付日",
+        "source": "dwd_users.install_campaign_id",
+        "display_name": "安装计划",
+        "additivity": "non_additive"
+      }
+    }
+  },
+  "ctr": {
+    "strategy": {
+      "kind": "same_source_ratio"
+    },
+    "numerator": {
+      "expr": "SUM(clicks)",
+      "source": "dwd_spend"
+    },
+    "denominator": {
+      "expr": "SUM(impressions)",
+      "source": "dwd_spend"
+    },
+    "components": [],
+    "filters": [],
+    "observation_window": null,
+    "dimensions_allowed": [
+      "dt",
+      "install_channel",
+      "install_campaign"
+    ],
+    "query_constraints": {
+      "max_query_days": 93,
+      "maturity_lag_days": 0,
+      "max_scan_days": 93
+    },
+    "result_type": "ratio",
+    "dimension_semantics": {
+      "dt": {
+        "time_basis": "投放日",
+        "source": "dwd_spend.dt",
+        "display_name": "投放日",
+        "additivity": "non_additive"
+      },
+      "install_channel": {
+        "time_basis": "投放日",
+        "source": "dwd_spend.channel_id",
+        "display_name": "投放渠道",
+        "additivity": "non_additive"
+      },
+      "install_campaign": {
+        "time_basis": "投放日",
+        "source": "dwd_spend.campaign_id",
+        "display_name": "投放计划",
+        "additivity": "non_additive"
+      }
+    }
+  },
+  "retention_d7": {
+    "strategy": {
+      "kind": "retention",
+      "day": 7
+    },
+    "numerator": {
+      "expr": "COUNT(DISTINCT user_id)",
+      "source": "dwd_activity"
+    },
+    "denominator": {
+      "expr": "COUNT(DISTINCT user_id)",
+      "source": "dwd_users"
+    },
+    "components": [],
+    "filters": [],
+    "observation_window": 8,
+    "dimensions_allowed": [
+      "dt",
+      "install_channel",
+      "install_campaign"
+    ],
+    "query_constraints": {
+      "max_query_days": 86,
+      "maturity_lag_days": 7,
+      "max_scan_days": 93
+    },
+    "result_type": "ratio",
+    "dimension_semantics": {
+      "dt": {
+        "time_basis": "安装日",
+        "source": "dwd_users.install_date",
+        "display_name": "安装日",
+        "additivity": "non_additive"
+      },
+      "install_channel": {
+        "time_basis": "安装日",
+        "source": "dwd_users.install_channel_id",
+        "display_name": "安装渠道",
+        "additivity": "non_additive"
+      },
+      "install_campaign": {
+        "time_basis": "安装日",
+        "source": "dwd_users.install_campaign_id",
+        "display_name": "安装计划",
+        "additivity": "non_additive"
+      }
+    }
+  },
+  "roi_d7": {
+    "strategy": {
+      "kind": "derived_offset",
+      "base_metric": "roas_d7",
+      "offset": -1
+    },
+    "numerator": {
+      "expr": "COALESCE(SUM(amount_cents),0) / 100.0",
+      "source": "dwd_orders"
+    },
+    "denominator": {
+      "expr": "COALESCE(SUM(spend_cents),0) / 100.0",
+      "source": "dwd_spend"
+    },
+    "components": [
+      {
+        "expr": "COALESCE(SUM(amount_cents),0) / 100.0",
+        "source": "dwd_refunds"
+      },
+      {
+        "expr": "COALESCE(SUM(amount_cents),0) / 100.0",
+        "source": "dwd_ad_revenue"
+      }
+    ],
+    "filters": [],
+    "observation_window": 7,
+    "dimensions_allowed": [
+      "dt",
+      "install_channel",
+      "install_campaign"
+    ],
+    "query_constraints": {
+      "max_query_days": 87,
+      "maturity_lag_days": 6,
+      "max_scan_days": 93
+    },
+    "result_type": "ratio",
+    "dimension_semantics": {
+      "dt": {
+        "time_basis": "安装日",
+        "source": "dwd_users.install_date",
+        "display_name": "安装日",
+        "additivity": "non_additive"
+      },
+      "install_channel": {
+        "time_basis": "安装日",
+        "source": "dwd_users.install_channel_id",
+        "display_name": "安装渠道",
+        "additivity": "non_additive"
+      },
+      "install_campaign": {
+        "time_basis": "安装日",
+        "source": "dwd_users.install_campaign_id",
+        "display_name": "安装计划",
+        "additivity": "non_additive"
+      }
+    }
+  }
+}

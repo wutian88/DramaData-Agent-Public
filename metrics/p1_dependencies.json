@@ -1,0 +1,165 @@
+{
+  "pay_users": {
+    "strategy": {
+      "kind": "aggregate",
+      "date_column": "dt"
+    },
+    "numerator": {
+      "expr": "COUNT(DISTINCT CASE WHEN status IN ('paid','refunded') THEN user_id END)",
+      "source": "dwd_orders"
+    },
+    "denominator": null,
+    "filters": [
+      "status IN ('paid','refunded')"
+    ],
+    "components": [],
+    "observation_window": null,
+    "dimensions_allowed": [
+      "dt",
+      "install_channel",
+      "install_campaign"
+    ]
+  },
+  "gross_pay": {
+    "strategy": {
+      "kind": "aggregate",
+      "date_column": "dt"
+    },
+    "numerator": {
+      "expr": "COALESCE(SUM(amount_cents),0) / 100.0",
+      "source": "dwd_orders"
+    },
+    "denominator": null,
+    "filters": [
+      "status IN ('paid','refunded')"
+    ],
+    "components": [],
+    "observation_window": null,
+    "dimensions_allowed": [
+      "dt",
+      "install_channel",
+      "install_campaign"
+    ]
+  },
+  "refund_amount": {
+    "strategy": {
+      "kind": "aggregate",
+      "date_column": "dt"
+    },
+    "numerator": {
+      "expr": "COALESCE(SUM(amount_cents),0) / 100.0",
+      "source": "dwd_refunds"
+    },
+    "denominator": null,
+    "filters": [],
+    "components": [],
+    "observation_window": null,
+    "dimensions_allowed": [
+      "dt",
+      "install_channel",
+      "install_campaign"
+    ]
+  },
+  "net_pay_revenue": {
+    "strategy": {
+      "kind": "net_difference",
+      "gross_metric": "gross_pay",
+      "refund_metric": "refund_amount"
+    },
+    "numerator": {
+      "expr": "COALESCE(SUM(amount_cents),0) / 100.0",
+      "source": "dwd_orders"
+    },
+    "denominator": null,
+    "filters": [
+      "status IN ('paid','refunded')"
+    ],
+    "components": [
+      {
+        "expr": "COALESCE(SUM(amount_cents),0) / 100.0",
+        "source": "dwd_refunds"
+      }
+    ],
+    "observation_window": null,
+    "dimensions_allowed": [
+      "dt",
+      "install_channel",
+      "install_campaign"
+    ]
+  },
+  "ad_revenue": {
+    "strategy": {
+      "kind": "aggregate",
+      "date_column": "dt"
+    },
+    "numerator": {
+      "expr": "COALESCE(SUM(amount_cents),0) / 100.0",
+      "source": "dwd_ad_revenue"
+    },
+    "denominator": null,
+    "filters": [],
+    "components": [],
+    "observation_window": null,
+    "dimensions_allowed": [
+      "dt",
+      "install_channel",
+      "install_campaign"
+    ]
+  },
+  "ad_spend": {
+    "strategy": {
+      "kind": "aggregate",
+      "date_column": "dt"
+    },
+    "numerator": {
+      "expr": "COALESCE(SUM(spend_cents),0) / 100.0",
+      "source": "dwd_spend"
+    },
+    "denominator": null,
+    "filters": [],
+    "components": [],
+    "observation_window": null,
+    "dimensions_allowed": [
+      "dt",
+      "channel",
+      "campaign"
+    ]
+  },
+  "roas_d7": {
+    "strategy": {
+      "kind": "cohort_roas",
+      "gross_metric": "gross_pay",
+      "refund_metric": "refund_amount",
+      "ad_metric": "ad_revenue",
+      "spend_metric": "ad_spend",
+      "window_days": 7
+    },
+    "numerator": {
+      "expr": "COALESCE(SUM(amount_cents),0) / 100.0",
+      "source": "dwd_orders"
+    },
+    "denominator": {
+      "expr": "COALESCE(SUM(spend_cents),0) / 100.0",
+      "source": "dwd_spend"
+    },
+    "filters": [
+      "status IN ('paid','refunded')"
+    ],
+    "components": [
+      {
+        "expr": "COALESCE(SUM(amount_cents),0) / 100.0",
+        "source": "dwd_refunds"
+      },
+      {
+        "expr": "COALESCE(SUM(amount_cents),0) / 100.0",
+        "source": "dwd_ad_revenue"
+      }
+    ],
+    "observation_window": 7,
+    "dimensions_allowed": [
+      "dt",
+      "install_channel",
+      "install_campaign"
+    ]
+  }
+}

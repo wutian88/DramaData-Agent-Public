@@ -1,0 +1,13 @@
+# Optional isolated service mode; NOT part of HDFS compose. Default is embedded path mode.
+services:
+  qdrant-knowledge:
+    image: qdrant/qdrant:v1.16.2
+    mem_limit: 512m
+    cpus: 2
+    ports:
+      - "127.0.0.1:6335:6333"
+    volumes:
+      - knowledge_qdrant:/qdrant/storage
+    restart: "no"
+volumes:
+  knowledge_qdrant:

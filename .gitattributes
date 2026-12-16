@@ -1,0 +1,6 @@
+*.sh text eol=lf
+*.py text eol=lf
+Makefile text eol=lf
+
+# This fixture is checked against the original R12 byte hash.
+/tests/fixtures/r12_metrics.yaml text eol=crlf

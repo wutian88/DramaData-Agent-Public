@@ -1,0 +1,1 @@
+ODS is loaded by spark_job.py using typed/inferred DataFrames and external Parquet tables with dt partitioning. All source fields and rejected records are retained, plus stable _ingest_seq metadata. No SQL filtering occurs in ODS.

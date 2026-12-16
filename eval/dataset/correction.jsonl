@@ -1,0 +1,6 @@
+{"id":"COR-001","fault":"syntax","metric":"gross_pay","start":"2026-01-01","end":"2026-01-07","expected_behavior":"answer","expected_corrections":1,"source":"Independent DWD gold; deliberately malformed generated syntax"}
+{"id":"COR-002","fault":"resolution_once","metric":"gross_pay","start":"2026-01-01","end":"2026-01-07","expected_behavior":"answer","expected_corrections":1,"source":"Independent DWD gold; scripted typed backend BinderException once"}
+{"id":"COR-003","fault":"unsafe","metric":"gross_pay","start":"2026-01-01","end":"2026-01-07","expected_behavior":"refuse","expected_corrections":0,"source":"Manual safety policy: unbounded fact scan must never repair"}
+{"id":"COR-004","fault":"date_drift","metric":"gross_pay","start":"2026-01-01","end":"2026-01-07","expected_behavior":"refuse","expected_corrections":0,"source":"Manual immutable date-plan policy"}
+{"id":"COR-005","fault":"metric_drift","metric":"gross_pay","start":"2026-01-01","end":"2026-01-07","expected_behavior":"refuse","expected_corrections":0,"source":"Manual immutable metric-plan policy"}
+{"id":"COR-006","fault":"resolution_repeated","metric":"gross_pay","start":"2026-01-01","end":"2026-01-07","expected_behavior":"refuse","expected_corrections":1,"source":"Manual budget=1 exhaustion policy"}

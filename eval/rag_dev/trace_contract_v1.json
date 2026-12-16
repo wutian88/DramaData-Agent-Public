@@ -1,0 +1,55 @@
+{
+  "contract_version": "1.0.0",
+  "trace_step_name": "knowledge_diag",
+  "required_fields": {
+    "intent": {
+      "type": "str",
+      "description": "Resolved knowledge intent label."
+    },
+    "requested_metrics": {
+      "type": "list[str]",
+      "description": "Authorized requested metric names only; must be [] when unauthorized."
+    },
+    "resolution_method": {
+      "type": "str",
+      "description": "Method used to resolve requested metrics or boundary intent."
+    },
+    "retrieved_chunks": {
+      "type": "list[dict]",
+      "allowed_item_keys": [
+        "chunk_id",
+        "metric",
+        "source_type"
+      ],
+      "forbidden_item_keys": [
+        "text"
+      ],
+      "description": "Sanitized retrieved chunk metadata only; prose text is strictly forbidden."
+    },
+    "authorized_target_chunks": {
+      "type": "list[str]",
+      "description": "Authorized chunk_ids matching the requested target metrics."
+    },
+    "valid_citations": {
+      "type": "list[str]",
+      "description": "chunk_ids passing citation validation."
+    },
+    "reason_code": {
+      "type": "str",
+      "enum": [
+        "INTENT_UNRESOLVED",
+        "METRIC_UNRESOLVED",
+        "METRIC_AMBIGUOUS",
+        "METRIC_UNAUTHORIZED",
+        "RETRIEVAL_UNAVAILABLE",
+        "NO_RELEVANT_EVIDENCE",
+        "TARGET_NOT_RETRIEVED",
+        "FACTS_MISSING",
+        "CITATION_INVALID",
+        "EVIDENCE_CONFLICT",
+        "INCOMPLETE_COVERAGE",
+        "ANSWER_OK"
+      ]
+    }
+  }
+}

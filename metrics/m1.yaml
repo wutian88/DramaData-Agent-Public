@@ -1,0 +1,1122 @@
+- name: dau
+  version: 2
+  display_name: 日活跃用户
+  synonyms:
+  - 日活
+  - 活跃用户
+  definition: 日期范围内有任一合法活动事件（play/complete/unlock）的用户重新去重
+  grain: day
+  entity_key: user_id
+  distinct_metric: true
+  numerator:
+    expr: COUNT(DISTINCT user_id)
+    source: dwd_activity
+  denominator: null
+  time_additivity: non_additive
+  reaggregation_rule: 跨日重新 DISTINCT；比率分别聚合分子分母后相除，禁止平均比率
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - dwd_activity -> dwd_users
+  filters: []
+  observation_window: null
+  attribution: null
+  caveats: 跨日重新去重，不能加总每日用户数；日期范围内有任一合法活动事件（play/complete/unlock）的用户重新去重
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-08'
+    expected_source: eval.gold.compute.compute (direct DWD independent Python)
+  components: []
+  strategy:
+    kind: aggregate
+    date_column: dt
+  query_constraints:
+    max_query_days: 93
+    maturity_lag_days: 0
+    max_scan_days: 93
+  result_type: count
+  dimension_semantics:
+    dt:
+      time_basis: 事实发生日
+      source: dwd_activity.dt
+      display_name: 事实发生日
+      additivity: non_additive
+    install_channel:
+      time_basis: 事实发生日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: non_additive
+    install_campaign:
+      time_basis: 事实发生日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: non_additive
+- name: new_users
+  version: 1
+  display_name: 新增用户
+  synonyms:
+  - 新增
+  - 新用户
+  - 安装用户
+  definition: 安装日期落入范围的用户数
+  grain: day
+  entity_key: user_id
+  distinct_metric: true
+  numerator:
+    expr: COUNT(DISTINCT user_id)
+    source: dwd_users
+  denominator: null
+  time_additivity: non_additive
+  reaggregation_rule: 跨日重新 DISTINCT；比率分别聚合分子分母后相除，禁止平均比率
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - dwd_users -> dwd_users
+  filters: []
+  observation_window: null
+  attribution: null
+  caveats: 跨日重新去重，不能加总每日用户数；安装日期落入范围的用户数
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-08'
+    expected_source: eval.gold.compute.compute (direct DWD independent Python)
+  components: []
+  strategy:
+    kind: aggregate
+    date_column: install_date
+  query_constraints:
+    max_query_days: 93
+    maturity_lag_days: 0
+    max_scan_days: 93
+  result_type: count
+  dimension_semantics:
+    dt:
+      time_basis: 安装日
+      source: dwd_users.install_date
+      display_name: 安装日
+      additivity: non_additive
+    install_channel:
+      time_basis: 安装日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: non_additive
+    install_campaign:
+      time_basis: 安装日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: non_additive
+- name: retention_d1
+  version: 1
+  display_name: 次日留存率
+  synonyms:
+  - 次留
+  - 次日留存
+  definition: 安装 cohort 在安装次日有任一合法活动事件的用户数 / cohort 安装用户数；未成熟返回 NULL
+  grain: day
+  entity_key: user_id
+  distinct_metric: true
+  numerator:
+    expr: COUNT(DISTINCT user_id)
+    source: dwd_activity
+  denominator:
+    expr: COUNT(DISTINCT user_id)
+    source: dwd_users
+  time_additivity: non_additive
+  reaggregation_rule: 跨日重新 DISTINCT；比率分别聚合分子分母后相除，禁止平均比率
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - dwd_activity -> dwd_users
+  filters: []
+  observation_window: 2
+  attribution: null
+  caveats: 分母0返回NULL；按本指标窗口和粒度计算，不平均每日比率；安装 cohort 在安装次日有任一合法活动事件的用户数 / cohort 安装用户数；未成熟返回
+    NULL
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-08'
+    expected_source: eval.gold.compute.compute (direct DWD independent Python)
+  components: []
+  strategy:
+    kind: retention
+    day: 1
+  query_constraints:
+    max_query_days: 92
+    maturity_lag_days: 1
+    max_scan_days: 93
+  result_type: ratio
+  dimension_semantics:
+    dt:
+      time_basis: 安装日
+      source: dwd_users.install_date
+      display_name: 安装日
+      additivity: non_additive
+    install_channel:
+      time_basis: 安装日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: non_additive
+    install_campaign:
+      time_basis: 安装日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: non_additive
+- name: pay_users
+  version: 1
+  display_name: 付费用户数
+  synonyms:
+  - 付费人数
+  - 支付人数
+  definition: 日期范围内存在历史成功支付的用户重新去重，包含后续退款订单
+  grain: day
+  entity_key: user_id
+  distinct_metric: true
+  numerator:
+    expr: COUNT(DISTINCT CASE WHEN status IN ('paid','refunded') THEN user_id END)
+    source: dwd_orders
+  denominator: null
+  time_additivity: non_additive
+  reaggregation_rule: 跨日重新 DISTINCT；比率分别聚合分子分母后相除，禁止平均比率
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - dwd_orders -> dwd_users
+  filters:
+  - status IN ('paid','refunded')
+  observation_window: null
+  attribution: null
+  caveats: 跨日重新去重，不能加总每日用户数；日期范围内存在历史成功支付的用户重新去重，包含后续退款订单
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-08'
+    expected_source: eval.gold.compute.compute (direct DWD independent Python)
+  components: []
+  strategy:
+    kind: aggregate
+    date_column: dt
+  query_constraints:
+    max_query_days: 93
+    maturity_lag_days: 0
+    max_scan_days: 93
+  result_type: count
+  dimension_semantics:
+    dt:
+      time_basis: 事实发生日
+      source: dwd_orders.dt
+      display_name: 事实发生日
+      additivity: non_additive
+    install_channel:
+      time_basis: 事实发生日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: non_additive
+    install_campaign:
+      time_basis: 事实发生日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: non_additive
+- name: pay_rate
+  version: 2
+  display_name: 付费率
+  synonyms:
+  - 付费转化
+  - 付费用户占比
+  definition: 同一查询窗口和维度内，活跃用户中的付费用户去重 / 活跃用户去重；分子与活跃用户取交集
+  grain: day
+  entity_key: user_id
+  distinct_metric: true
+  numerator:
+    expr: COUNT(DISTINCT CASE WHEN status IN ('paid','refunded') THEN user_id END)
+    source: dwd_orders
+  denominator:
+    expr: COUNT(DISTINCT user_id)
+    source: dwd_activity
+  time_additivity: non_additive
+  reaggregation_rule: 跨日重新 DISTINCT；比率分别聚合分子分母后相除，禁止平均比率
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - dwd_orders -> dwd_users
+  filters:
+  - status IN ('paid','refunded')
+  observation_window: null
+  attribution: null
+  caveats: 分母0返回NULL；按本指标窗口和粒度计算，不平均每日比率；同一查询窗口和维度内，活跃用户中的付费用户去重 / 活跃用户去重；分子与活跃用户取交集
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-08'
+    expected_source: eval.gold.compute.compute (direct DWD independent Python)
+  components: []
+  strategy:
+    kind: active_payer_ratio
+    numerator_metric: pay_users
+    denominator_metric: dau
+  query_constraints:
+    max_query_days: 93
+    maturity_lag_days: 0
+    max_scan_days: 93
+  result_type: ratio
+  dimension_semantics:
+    dt:
+      time_basis: 事实发生日
+      source: dwd_orders.dt
+      display_name: 事实发生日
+      additivity: non_additive
+    install_channel:
+      time_basis: 事实发生日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: non_additive
+    install_campaign:
+      time_basis: 事实发生日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: non_additive
+- name: gross_pay
+  version: 1
+  display_name: 付费总额
+  synonyms:
+  - 支付总额
+  - 付费金额
+  definition: 历史成功支付金额，paid 与 refunded 均计入；单位元
+  grain: day
+  entity_key: event
+  distinct_metric: false
+  numerator:
+    expr: COALESCE(SUM(amount_cents),0) / 100.0
+    source: dwd_orders
+  denominator: null
+  time_additivity: additive
+  reaggregation_rule: 按事件发生日加总，金额从整数分换算元
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - dwd_orders -> dwd_users
+  filters:
+  - status IN ('paid','refunded')
+  observation_window: null
+  attribution: null
+  caveats: 整数分累加后换算元；支付与退款先分别聚合，防止多事实表关联放大
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-08'
+    expected_source: eval.gold.compute.compute (direct DWD independent Python)
+  components: []
+  strategy:
+    kind: aggregate
+    date_column: dt
+  query_constraints:
+    max_query_days: 93
+    maturity_lag_days: 0
+    max_scan_days: 93
+  result_type: money
+  dimension_semantics:
+    dt:
+      time_basis: 事实发生日
+      source: dwd_orders.dt
+      display_name: 事实发生日
+      additivity: additive
+    install_channel:
+      time_basis: 事实发生日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: additive
+    install_campaign:
+      time_basis: 事实发生日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: additive
+- name: refund_amount
+  version: 1
+  display_name: 退款额
+  synonyms:
+  - 退款金额
+  - 退款
+  definition: 按退款发生日累加部分退款金额；单位元
+  grain: day
+  entity_key: event
+  distinct_metric: false
+  numerator:
+    expr: COALESCE(SUM(amount_cents),0) / 100.0
+    source: dwd_refunds
+  denominator: null
+  time_additivity: additive
+  reaggregation_rule: 按事件发生日加总，金额从整数分换算元
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - dwd_refunds -> dwd_users
+  filters: []
+  observation_window: null
+  attribution: null
+  caveats: 整数分累加后换算元；支付与退款先分别聚合，防止多事实表关联放大
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-08'
+    expected_source: eval.gold.compute.compute (direct DWD independent Python)
+  components: []
+  strategy:
+    kind: aggregate
+    date_column: dt
+  query_constraints:
+    max_query_days: 93
+    maturity_lag_days: 0
+    max_scan_days: 93
+  result_type: money
+  dimension_semantics:
+    dt:
+      time_basis: 事实发生日
+      source: dwd_refunds.dt
+      display_name: 事实发生日
+      additivity: additive
+    install_channel:
+      time_basis: 事实发生日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: additive
+    install_campaign:
+      time_basis: 事实发生日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: additive
+- name: net_pay_revenue
+  version: 1
+  display_name: 净付费收入
+  synonyms:
+  - 净收入
+  - 净付费
+  definition: 历史成功支付金额减退款发生日退款额；单位元
+  grain: day
+  entity_key: event
+  distinct_metric: false
+  numerator:
+    expr: COALESCE(SUM(amount_cents),0) / 100.0
+    source: dwd_orders
+  denominator: null
+  time_additivity: additive
+  reaggregation_rule: 按事件发生日加总，金额从整数分换算元
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - dwd_orders -> dwd_users
+  filters:
+  - status IN ('paid','refunded')
+  observation_window: null
+  attribution: null
+  caveats: 整数分累加后换算元；支付与退款先分别聚合，防止多事实表关联放大
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-08'
+    expected_source: eval.gold.compute.compute (direct DWD independent Python)
+  components:
+  - expr: COALESCE(SUM(amount_cents),0) / 100.0
+    source: dwd_refunds
+  strategy:
+    kind: net_difference
+    gross_metric: gross_pay
+    refund_metric: refund_amount
+  query_constraints:
+    max_query_days: 93
+    maturity_lag_days: 0
+    max_scan_days: 93
+  result_type: money
+  dimension_semantics:
+    dt:
+      time_basis: 事实发生日
+      source: dwd_orders.dt
+      display_name: 事实发生日
+      additivity: additive
+    install_channel:
+      time_basis: 事实发生日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: additive
+    install_campaign:
+      time_basis: 事实发生日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: additive
+- name: ad_revenue
+  version: 1
+  display_name: 广告变现收入
+  synonyms:
+  - 广告收入
+  - 广告变现
+  definition: 广告变现收入，单位元
+  grain: day
+  entity_key: event
+  distinct_metric: false
+  numerator:
+    expr: COALESCE(SUM(amount_cents),0) / 100.0
+    source: dwd_ad_revenue
+  denominator: null
+  time_additivity: additive
+  reaggregation_rule: 按事件发生日加总，金额从整数分换算元
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - dwd_ad_revenue -> dwd_users
+  filters: []
+  observation_window: null
+  attribution: null
+  caveats: 整数分累加后换算元；支付与退款先分别聚合，防止多事实表关联放大
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-08'
+    expected_source: eval.gold.compute.compute (direct DWD independent Python)
+  components: []
+  strategy:
+    kind: aggregate
+    date_column: dt
+  query_constraints:
+    max_query_days: 93
+    maturity_lag_days: 0
+    max_scan_days: 93
+  result_type: money
+  dimension_semantics:
+    dt:
+      time_basis: 事实发生日
+      source: dwd_ad_revenue.dt
+      display_name: 事实发生日
+      additivity: additive
+    install_channel:
+      time_basis: 事实发生日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: additive
+    install_campaign:
+      time_basis: 事实发生日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: additive
+- name: ad_spend
+  version: 1
+  display_name: 投流消耗
+  synonyms:
+  - 消耗
+  - 广告消耗
+  - 花费
+  definition: 投放计划日期消耗，单位元
+  grain: day
+  entity_key: campaign_id
+  distinct_metric: false
+  numerator:
+    expr: COALESCE(SUM(spend_cents),0) / 100.0
+    source: dwd_spend
+  denominator: null
+  time_additivity: additive
+  reaggregation_rule: 按事件发生日加总，金额从整数分换算元
+  dimensions_allowed:
+  - dt
+  - channel
+  - campaign
+  legal_joins: []
+  filters: []
+  observation_window: null
+  attribution: null
+  caveats: 整数分累加后换算元；支付与退款先分别聚合，防止多事实表关联放大
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-08'
+    expected_source: eval.gold.compute.compute (direct DWD independent Python)
+  components: []
+  strategy:
+    kind: aggregate
+    date_column: dt
+  query_constraints:
+    max_query_days: 93
+    maturity_lag_days: 0
+    max_scan_days: 93
+  result_type: money
+  dimension_semantics:
+    dt:
+      time_basis: 投放日
+      source: dwd_spend.dt
+      display_name: 投放日
+      additivity: additive
+    install_channel:
+      time_basis: 投放日
+      source: dwd_spend.channel_id
+      display_name: 投放渠道
+      additivity: additive
+    install_campaign:
+      time_basis: 投放日
+      source: dwd_spend.campaign_id
+      display_name: 投放计划
+      additivity: additive
+- name: cpa
+  version: 1
+  display_name: CPA
+  synonyms:
+  - 获客成本
+  - 单个安装成本
+  definition: 投放计划日期消耗 / 归因安装数，单位元
+  grain: day
+  entity_key: campaign_id
+  distinct_metric: false
+  numerator:
+    expr: SUM(spend_cents) / 100.0
+    source: dwd_spend
+  denominator:
+    expr: SUM(installs)
+    source: dwd_spend
+  time_additivity: non_additive
+  reaggregation_rule: 跨日重新 DISTINCT；比率分别聚合分子分母后相除，禁止平均比率
+  dimensions_allowed:
+  - dt
+  - channel
+  - campaign
+  legal_joins: []
+  filters: []
+  observation_window: null
+  attribution: null
+  caveats: 分母0返回NULL；按本指标窗口和粒度计算，不平均每日比率；投放计划日期消耗 / 归因安装数，单位元
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-08'
+    expected_source: eval.gold.compute.compute (direct DWD independent Python)
+  components: []
+  strategy:
+    kind: same_source_ratio
+  query_constraints:
+    max_query_days: 93
+    maturity_lag_days: 0
+    max_scan_days: 93
+  result_type: money
+  dimension_semantics:
+    dt:
+      time_basis: 事实发生日
+      source: dwd_spend.dt / dwd_users installation cohort
+      display_name: 事实发生日
+      additivity: non_additive
+    install_channel:
+      time_basis: 事实发生日
+      source: dwd_spend.channel_id / dwd_users installation cohort
+      display_name: 安装渠道
+      additivity: non_additive
+    install_campaign:
+      time_basis: 事实发生日
+      source: dwd_spend.campaign_id / dwd_users installation cohort
+      display_name: 安装计划
+      additivity: non_additive
+- name: roas_d7
+  version: 1
+  display_name: ROAS_D7
+  synonyms:
+  - 7日ROAS
+  - 七日回收
+  definition: 安装 cohort 安装当天至第6天累计（净付费+广告变现）/ cohort 安装日投流消耗；不足7天返回 NULL
+  grain: day
+  entity_key: campaign_id
+  distinct_metric: false
+  numerator:
+    expr: COALESCE(SUM(amount_cents),0) / 100.0
+    source: dwd_orders
+  denominator:
+    expr: COALESCE(SUM(spend_cents),0) / 100.0
+    source: dwd_spend
+  time_additivity: non_additive
+  reaggregation_rule: 跨日重新 DISTINCT；比率分别聚合分子分母后相除，禁止平均比率
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - dwd_orders -> dwd_users
+  filters:
+  - status IN ('paid','refunded')
+  observation_window: 7
+  attribution: dim_user 安装来源 last-touch；cohort=install_date
+  caveats: 分母0返回NULL；按本指标窗口和粒度计算，不平均每日比率；安装 cohort 安装当天至第6天累计（净付费+广告变现）/ cohort 安装日投流消耗；不足7天返回
+    NULL
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-08'
+    expected_source: eval.gold.compute.compute (direct DWD independent Python)
+  components:
+  - expr: COALESCE(SUM(amount_cents),0) / 100.0
+    source: dwd_refunds
+  - expr: COALESCE(SUM(amount_cents),0) / 100.0
+    source: dwd_ad_revenue
+  strategy:
+    kind: cohort_roas
+    gross_metric: gross_pay
+    refund_metric: refund_amount
+    ad_metric: ad_revenue
+    spend_metric: ad_spend
+    window_days: 7
+  query_constraints:
+    max_query_days: 87
+    maturity_lag_days: 6
+    max_scan_days: 93
+  result_type: ratio
+  dimension_semantics:
+    dt:
+      time_basis: 安装日
+      source: dwd_users.install_date
+      display_name: 安装日
+      additivity: non_additive
+    install_channel:
+      time_basis: 安装日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: non_additive
+    install_campaign:
+      time_basis: 安装日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: non_additive
+- name: play_count
+  version: 1
+  display_name: 播放量
+  synonyms:
+  - 播放次数
+  definition: 合法play事件数，DWD按event_id去重；不是播放用户数
+  grain: day
+  entity_key: event_id
+  distinct_metric: false
+  numerator:
+    expr: COUNT(event_id)
+    source: dwd_activity
+  denominator: null
+  time_additivity: additive
+  reaggregation_rule: 跨日重新 DISTINCT；比率分别聚合分子分母后相除，禁止平均比率
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - facts -> dwd_users (user/day reduced before join)
+  filters:
+  - event_type = 'play'
+  observation_window: null
+  attribution: 安装渠道/计划
+  caveats: 合法play事件数，DWD按event_id去重；不是播放用户数；仅合成smoke验证，不代表生产或真实模型准确率
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-02'
+    expected_source: tests/test_m21_gold.py::test_independent_gold_hand_values; independent
+      hand fixture
+    hand_expected: 3
+  components: []
+  strategy:
+    kind: aggregate
+    date_column: dt
+  query_constraints:
+    max_query_days: 93
+    maturity_lag_days: 0
+    max_scan_days: 93
+  result_type: count
+  dimension_semantics:
+    dt:
+      time_basis: 活动事件日
+      source: dwd_activity.dt
+      display_name: 活动日
+      additivity: additive
+    install_channel:
+      time_basis: 事实发生日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: additive
+    install_campaign:
+      time_basis: 事实发生日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: additive
+- name: unlock_rate
+  version: 1
+  display_name: 解锁转化率
+  synonyms:
+  - 解锁率
+  definition: 窗口播放用户与解锁用户交集/窗口播放用户；按天为同日交集，不是播放实例或跨日漏斗
+  grain: day
+  entity_key: user_id
+  distinct_metric: true
+  numerator:
+    expr: COUNT(DISTINCT user_id)
+    source: dwd_activity
+  denominator:
+    expr: COUNT(DISTINCT user_id)
+    source: dwd_activity
+  time_additivity: non_additive
+  reaggregation_rule: 跨日重新 DISTINCT；比率分别聚合分子分母后相除，禁止平均比率
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - facts -> dwd_users (user/day reduced before join)
+  filters: []
+  observation_window: null
+  attribution: 安装渠道/计划
+  caveats: 窗口播放用户与解锁用户交集/窗口播放用户；按天为同日交集，不是播放实例或跨日漏斗；仅合成smoke验证，不代表生产或真实模型准确率
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-02'
+    expected_source: tests/test_m21_gold.py::test_independent_gold_hand_values; independent
+      hand fixture
+    hand_expected: 0.5
+  components: []
+  strategy:
+    kind: user_event_intersection_ratio
+    denominator_event: play
+    numerator_event: unlock
+  query_constraints:
+    max_query_days: 93
+    maturity_lag_days: 0
+    max_scan_days: 93
+  result_type: ratio
+  dimension_semantics:
+    dt:
+      time_basis: 活动事件日；同日交集/活跃人群收入
+      source: dwd_activity.dt
+      display_name: 活动日
+      additivity: non_additive
+    install_channel:
+      time_basis: 事实发生日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: non_additive
+    install_campaign:
+      time_basis: 事实发生日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: non_additive
+- name: arpu
+  version: 1
+  display_name: 活跃人均收入
+  synonyms:
+  - 活跃ARPU
+  definition: 合法play/complete/unlock活跃人群的同窗口净付费加广告收入/活跃人数，元/人
+  grain: day
+  entity_key: user_id
+  distinct_metric: true
+  numerator:
+    expr: SUM(amount_cents) / 100.0
+    source: dwd_orders
+  denominator:
+    expr: COUNT(DISTINCT user_id)
+    source: dwd_activity
+  time_additivity: non_additive
+  reaggregation_rule: 跨日重新 DISTINCT；比率分别聚合分子分母后相除，禁止平均比率
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - facts -> dwd_users (user/day reduced before join)
+  filters: []
+  observation_window: null
+  attribution: 安装渠道/计划
+  caveats: 合法play/complete/unlock活跃人群的同窗口净付费加广告收入/活跃人数，元/人；仅合成smoke验证，不代表生产或真实模型准确率
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-02'
+    expected_source: tests/test_m21_gold.py::test_independent_gold_hand_values; independent
+      hand fixture
+    hand_expected: 5.333333333333333
+  components:
+  - expr: SUM(amount_cents) / 100.0
+    source: dwd_refunds
+  - expr: SUM(amount_cents) / 100.0
+    source: dwd_ad_revenue
+  strategy:
+    kind: active_population_revenue_per_user
+    net_metric: net_pay_revenue
+    ad_metric: ad_revenue
+  query_constraints:
+    max_query_days: 93
+    maturity_lag_days: 0
+    max_scan_days: 93
+  result_type: money
+  dimension_semantics:
+    dt:
+      time_basis: 活动事件日；同日交集/活跃人群收入
+      source: dwd_activity.dt
+      display_name: 活动日
+      additivity: non_additive
+    install_channel:
+      time_basis: 事实发生日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: non_additive
+    install_campaign:
+      time_basis: 事实发生日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: non_additive
+- name: arppu
+  version: 1
+  display_name: 付费人均收入
+  synonyms:
+  - 付费ARPPU
+  definition: paid/refunded成功支付总额/去重成功付费用户，gross不扣退款，元/人
+  grain: day
+  entity_key: user_id
+  distinct_metric: true
+  numerator:
+    expr: COALESCE(SUM(amount_cents),0) / 100.0
+    source: dwd_orders
+  denominator:
+    expr: COUNT(DISTINCT CASE WHEN status IN ('paid','refunded') THEN user_id END)
+    source: dwd_orders
+  time_additivity: non_additive
+  reaggregation_rule: 跨日重新 DISTINCT；比率分别聚合分子分母后相除，禁止平均比率
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - facts -> dwd_users (user/day reduced before join)
+  filters: []
+  observation_window: null
+  attribution: 安装渠道/计划
+  caveats: paid/refunded成功支付总额/去重成功付费用户，gross不扣退款，元/人；仅合成smoke验证，不代表生产或真实模型准确率
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-02'
+    expected_source: tests/test_m21_gold.py::test_independent_gold_hand_values; independent
+      hand fixture
+    hand_expected: 7.5
+  components: []
+  strategy:
+    kind: ratio
+    numerator_metric: gross_pay
+    denominator_metric: pay_users
+  query_constraints:
+    max_query_days: 93
+    maturity_lag_days: 0
+    max_scan_days: 93
+  result_type: money
+  dimension_semantics:
+    dt:
+      time_basis: 成功支付日
+      source: dwd_orders.dt
+      display_name: 成功支付日
+      additivity: non_additive
+    install_channel:
+      time_basis: 成功支付日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: non_additive
+    install_campaign:
+      time_basis: 成功支付日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: non_additive
+- name: ctr
+  version: 1
+  display_name: 投放点击率
+  synonyms:
+  - 点击率
+  definition: 投放SUM(clicks)/SUM(impressions)，零曝光NULL，不能平均分组比率
+  grain: day
+  entity_key: user_id
+  distinct_metric: false
+  numerator:
+    expr: SUM(clicks)
+    source: dwd_spend
+  denominator:
+    expr: SUM(impressions)
+    source: dwd_spend
+  time_additivity: non_additive
+  reaggregation_rule: 跨日重新 DISTINCT；比率分别聚合分子分母后相除，禁止平均比率
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - facts -> dwd_users (user/day reduced before join)
+  filters: []
+  observation_window: null
+  attribution: 投放事实渠道/计划
+  caveats: 投放SUM(clicks)/SUM(impressions)，零曝光NULL，不能平均分组比率；仅合成smoke验证，不代表生产或真实模型准确率
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-02'
+    expected_source: tests/test_m21_gold.py::test_independent_gold_hand_values; independent
+      hand fixture
+    hand_expected: 0.1
+  components: []
+  strategy:
+    kind: same_source_ratio
+  query_constraints:
+    max_query_days: 93
+    maturity_lag_days: 0
+    max_scan_days: 93
+  result_type: ratio
+  dimension_semantics:
+    dt:
+      time_basis: 投放日
+      source: dwd_spend.dt
+      display_name: 投放日
+      additivity: non_additive
+    install_channel:
+      time_basis: 投放日
+      source: dwd_spend.channel_id
+      display_name: 投放渠道
+      additivity: non_additive
+    install_campaign:
+      time_basis: 投放日
+      source: dwd_spend.campaign_id
+      display_name: 投放计划
+      additivity: non_additive
+- name: retention_d7
+  version: 1
+  display_name: 七日留存率
+  synonyms:
+  - 7日留存
+  - D7留存
+  definition: 安装后精确第7天合法活动用户/安装cohort人数；非dt组含未成熟成员则整组NULL
+  grain: day
+  entity_key: user_id
+  distinct_metric: true
+  numerator:
+    expr: COUNT(DISTINCT user_id)
+    source: dwd_activity
+  denominator:
+    expr: COUNT(DISTINCT user_id)
+    source: dwd_users
+  time_additivity: non_additive
+  reaggregation_rule: 跨日重新 DISTINCT；比率分别聚合分子分母后相除，禁止平均比率
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - facts -> dwd_users (user/day reduced before join)
+  filters: []
+  observation_window: 8
+  attribution: 安装渠道/计划
+  caveats: 安装后精确第7天合法活动用户/安装cohort人数；非dt组含未成熟成员则整组NULL；仅合成smoke验证，不代表生产或真实模型准确率
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-02'
+    expected_source: tests/test_m21_gold.py::test_independent_gold_hand_values; independent
+      hand fixture
+    hand_expected: 0.6666666666666666
+  components: []
+  strategy:
+    kind: retention
+    day: 7
+  query_constraints:
+    max_query_days: 86
+    maturity_lag_days: 7
+    max_scan_days: 93
+  result_type: ratio
+  dimension_semantics:
+    dt:
+      time_basis: 安装日
+      source: dwd_users.install_date
+      display_name: 安装日
+      additivity: non_additive
+    install_channel:
+      time_basis: 安装日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: non_additive
+    install_campaign:
+      time_basis: 安装日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: non_additive
+- name: roi_d7
+  version: 1
+  display_name: 七日投资回报率
+  synonyms:
+  - D7 ROI
+  definition: 安装day0..6净付费加广告/对应投流消耗−1，即ROAS_D7−1；退款按发生日；零消耗NULL
+  grain: day
+  entity_key: user_id
+  distinct_metric: false
+  numerator:
+    expr: COALESCE(SUM(amount_cents),0) / 100.0
+    source: dwd_orders
+  denominator:
+    expr: COALESCE(SUM(spend_cents),0) / 100.0
+    source: dwd_spend
+  time_additivity: non_additive
+  reaggregation_rule: 跨日重新 DISTINCT；比率分别聚合分子分母后相除，禁止平均比率
+  dimensions_allowed:
+  - dt
+  - install_channel
+  - install_campaign
+  legal_joins:
+  - facts -> dwd_users (user/day reduced before join)
+  filters: []
+  observation_window: 7
+  attribution: 安装渠道/计划
+  caveats: 安装day0..6净付费加广告/对应投流消耗−1，即ROAS_D7−1；退款按发生日；零消耗NULL；仅合成smoke验证，不代表生产或真实模型准确率
+  owner: data-team
+  test_cases:
+  - start: '2026-01-01'
+    end: '2026-01-02'
+    expected_source: tests/test_m21_gold.py::test_independent_gold_hand_values; independent
+      hand fixture
+    hand_expected: 1.0
+  components:
+  - expr: COALESCE(SUM(amount_cents),0) / 100.0
+    source: dwd_refunds
+  - expr: COALESCE(SUM(amount_cents),0) / 100.0
+    source: dwd_ad_revenue
+  strategy:
+    kind: derived_offset
+    base_metric: roas_d7
+    offset: -1
+  query_constraints:
+    max_query_days: 87
+    maturity_lag_days: 6
+    max_scan_days: 93
+  result_type: ratio
+  dimension_semantics:
+    dt:
+      time_basis: 安装日
+      source: dwd_users.install_date
+      display_name: 安装日
+      additivity: non_additive
+    install_channel:
+      time_basis: 安装日
+      source: dwd_users.install_channel_id
+      display_name: 安装渠道
+      additivity: non_additive
+    install_campaign:
+      time_basis: 安装日
+      source: dwd_users.install_campaign_id
+      display_name: 安装计划
+      additivity: non_additive

@@ -1,0 +1,4 @@
+# Install into a D-drive virtual environment. No local model weights are needed.
+qdrant-client==1.16.2
+httpx==0.28.1
+portalocker==2.10.1

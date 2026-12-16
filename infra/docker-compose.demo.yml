@@ -1,0 +1,62 @@
+x-runtime: &runtime
+  image: dramadata-local:stage25
+  pull_policy: never
+  read_only: true
+  tmpfs:
+    - /tmp:uid=10001,gid=10001,mode=0700
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment: &env
+    STORAGE: local
+    WAREHOUSE_ROOT: /state/warehouse
+    KNOWLEDGE_STORE: /state/knowledge
+    KNOWLEDGE_EMBEDDING: fake
+    KNOWLEDGE_ALLOW_GEMINI: "0"
+    KNOWLEDGE_ALLOW_PAID: "0"
+    KNOWLEDGE_ALLOW_SILICONFLOW: "0"
+    LLM_MODE: mock
+    LLM_ALLOW_LIVE: "0"
+    ALLOW_DEMO_AUTH: "1"
+    OPENBLAS_NUM_THREADS: "1"
+    AGENT_ROUTING_ENABLED: "1"
+    AGENT_PAIR_API: "1"
+    AGENT_COMPARISON_WORKFLOWS: "1"
+
+services:
+  prepare:
+    <<: *runtime
+    volumes: ["demo_state:/state"]
+    command: ["-m", "scripts.prepare_demo"]
+  api:
+    <<: *runtime
+    volumes: ["demo_state:/state"]
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+    command: ["-m", "uvicorn", "agent.api:create_app", "--factory", "--host", "0.0.0.0", "--port", "8018"]
+    ports: ["127.0.0.1:18018:8018"]
+    healthcheck:
+      test: ["CMD", "/usr/bin/python", "-c", "import urllib.request,json; assert json.load(urllib.request.urlopen('http://127.0.0.1:8018/health',timeout=4))['warehouse']['batch_id']"]
+      interval: 8s
+      timeout: 6s
+      retries: 10
+  ui:
+    <<: *runtime
+    environment:
+      <<: *env
+      PYTHONPATH: /packages:/srv
+      STREAMLIT_THEME_BASE: light
+      STREAMLIT_THEME_PRIMARY_COLOR: "#087b70"
+      STREAMLIT_CLIENT_TOOLBAR_MODE: minimal
+      STREAMLIT_GLOBAL_DEVELOPMENT_MODE: "false"
+      AGENT_URL: http://api:8018
+    depends_on:
+      api: {condition: service_healthy}
+    command: ["-m", "streamlit", "run", "app/main.py", "--server.headless=true", "--server.address=0.0.0.0", "--browser.gatherUsageStats=false", "--server.fileWatcherType=none"]
+    ports: ["127.0.0.1:18501:8501"]
+    healthcheck:
+      test: ["CMD", "/usr/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/',timeout=4)"]
+      interval: 8s
+      timeout: 6s
+      retries: 8
+volumes:
+  demo_state: {}
