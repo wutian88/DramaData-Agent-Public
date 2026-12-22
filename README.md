@@ -87,10 +87,26 @@ streamlit run app/main.py
 
 | 想核对的问题 | 实现 | 可运行的测试 |
 |---|---|---|
-| 检索结果怎样合并？ | [RRF 融合](agent/knowledge/service.py#L339-L346)按每路排名累加倒数分数 | [知识检索](tests/test_knowledge_retrieval.py) |
+| 检索结果怎样合并？ | [RRF 融合](agent/knowledge/service.py#L339-L346)对每个候选在各路的贡献求和，每路贡献为 `1 / (k + 名次)`，[默认 k = 60](agent/knowledge/store.py#L15) | [知识检索](tests/test_knowledge_retrieval.py) |
 | 能否把缺失分区当作零？ | [快照检查](warehouse/engine.py)与[问数拦截](agent/data_checks.py) | [首日缺失、真实零值与恢复](tests/test_freshness_quality_checks.py) |
 | 角色变更后能否重放历史请求？ | [会话鉴权](agent/session_auth.py) | [会话权限回归](tests/test_session_authorization_e2_2c.py) |
 | 如何定位超时？ | [阶段日志和指标](agent/observability.py) | [监控测试](tests/test_stage_monitor.py)与[故障注入](tests/test_fault_injection_phase4.py) |
+
+## 隔离实库验证（2026-12-22）
+
+在[公开版 1cf542a](https://github.com/wutian88/DramaData-Agent-Public/tree/1cf542a) 的隔离副本上，用合成数据连接本地真实组件。模型和嵌入仍使用离线模拟。以下是分组执行的结果，各组可能有重叠，不与离线测试数相加。
+
+| 验证对象 | 结果 | 检查内容 |
+|---|---|---|
+| [PostgreSQL Stage 1](tests/test_stage1_dau_pg_pilot.py) | 8 项通过 | DAU 试点，先生成本地合成快照并映射到测试夹具路径 |
+| [PostgreSQL Stage 2](tests/test_stage2_application_pg.py) 与 Qdrant | 13 项通过 | TLS 1.3 受信连接成功、非受信证书被拒；另做备份恢复，5 张表逐行一致 |
+| 会话、追踪、人工复核、运维签名及展示 | 404 项通过，1 项跳过 | 跳过项仅适用于 SQLite 的原始文本列 |
+| [HDFS/Spark 原生链路](scripts/hdfs_checks.py) | 10 项通过 | 流水线发布后按日期对账，预期和实际均为 193500 分，差额 0 分 |
+| 质量、新鲜度、容错、监控、权限和 API | 91 项通过 | 包含缺失分区、真实零值与访问控制场景 |
+
+**复现条件**：隔离测试使用独立容器名和卷，DataNode 容器内存设为 1536 MiB。Windows 下应先用 `git ls-files --eol '*.sh'` 确认工作区显示 `w/lf`。首次运行因 Hadoop 脚本为 CRLF 导致 NameNode 启动失败，转换为 LF 后通过。Stage 2 使用适配 Windows Docker Desktop 的独立运行脚本，未直接验证仓内 Linux 入口在 Windows 上的兼容性。隔离脚本和原始日志未随仓库发布。
+
+**监控实测范围**：另一次本地隔离演练中，Prometheus 成功抓取指标，Grafana 数据源查询成功，核对了请求量、错误率、阶段 P95、阶段 P99、模型调用状态和 Token 用量六个面板。演练中观察到告警触发与恢复。看板部署文件未随仓库发布。
 
 <a id="load"></a>
 
@@ -141,7 +157,7 @@ streamlit run app/main.py
 
 1. **合成业务数据**：项目内全部指标数据、表记录与文档语料均为公开展示与教学研究编写的合成数据，不涉及真实企业数据或线上生产流量。
 2. **验证与评测边界**：
-   - 研发环境另行验证了隔离 PostgreSQL 和 Qdrant TLS。HDFS/Spark 原生验证在最后两处代码修复前完成，当前公开版未重跑完整实库链路。
+   - 实库结果仅适用于上述隔离环境。当前版本尚未完成真实模型端到端效果验收。
    - 如需接入真实模型或外部向量服务，须自行配置本地 API Key 并显式开启相关开关；不得将公开仓离线通过率包装为真实模型效果或生产环境指标。
 3. **可选依赖环境与 HDFS/Spark `datanode` 内存覆盖建议**：
    - 完整 PostgreSQL + Qdrant TLS 集成测试及 HDFS/Spark 原生集成测试需在启动对应 Docker 服务并设置隔离环境变量后运行，未启用时相关用例按环境条件自动跳过（`35 skipped`）。
