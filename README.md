@@ -4,7 +4,7 @@
 
 例如，运营问「昨天新增用户是多少？」系统先确认用户是否有权查询，再检查指标依赖的分区是否已发布。数据完整时才计算人数；缺少必要分区时提示数据未就绪，避免把缺数误报成零新增。
 
-[离线验证](#verify) · [并发压测](#load) · [验证边界](#limits)
+[本地监控](monitoring/README.md) · [离线验证](#verify) · [并发压测](#load) · [验证边界](#limits)
 
 ---
 
@@ -106,7 +106,7 @@ streamlit run app/main.py
 
 **复现条件**：隔离测试使用独立容器名和卷，DataNode 容器内存设为 1536 MiB。Windows 下应先用 `git ls-files --eol '*.sh'` 确认工作区显示 `w/lf`。首次运行因 Hadoop 脚本为 CRLF 导致 NameNode 启动失败，转换为 LF 后通过。Stage 2 使用适配 Windows Docker Desktop 的独立运行脚本，未直接验证仓内 Linux 入口在 Windows 上的兼容性。隔离脚本和原始日志未随仓库发布。
 
-**监控实测范围**：另一次本地隔离演练中，Prometheus 成功抓取指标，Grafana 数据源查询成功，核对了请求量、错误率、阶段 P95、阶段 P99、模型调用状态和 Token 用量六个面板。演练中观察到告警触发与恢复。看板部署文件未随仓库发布。
+**监控实测范围**：另一次本地隔离演练中，Prometheus 成功抓取指标，Grafana 数据源查询成功，核对了请求量、错误率、阶段 P95、阶段 P99、模型调用状态和 Token 用量六个面板。演练中观察到告警触发与恢复。现已提供[六面板 JSON](monitoring/grafana/dashboards/dramadata_ops.json)、[采集和告警配置](monitoring/prometheus/)及[本地启动指南](monitoring/README.md)。公开配置在独立实例中另行验证，Mock 下模型调用和 Token 两个面板可能无数据。
 
 <a id="load"></a>
 

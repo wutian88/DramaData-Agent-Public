@@ -1,0 +1,25 @@
+groups:
+  - name: dramadata_local_alerts
+    interval: 2s
+    rules:
+      - alert: DramaDataHighErrorRate
+        expr: sum(rate(dramadata_http_requests_total{job="dramadata-api",status=~"5..|429"}[30s])) / clamp_min(sum(rate(dramadata_http_requests_total{job="dramadata-api"}[30s])), 0.001) > 0.1
+        for: 2s
+        labels:
+          severity: warning
+        annotations:
+          summary: "High 5xx/429 error rate on DramaData API"
+      - alert: DramaDataTargetDown
+        expr: up{job="dramadata-api"} == 0
+        for: 2s
+        labels:
+          severity: critical
+        annotations:
+          summary: "DramaData API /ops/metrics target is down"
+      - alert: DramaDataStageLatencyHigh
+        expr: histogram_quantile(0.95, sum(rate(dramadata_stage_duration_seconds_bucket{job="dramadata-api"}[1m])) by (le, stage)) > 1.0
+        for: 2s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Stage P95 latency exceeded 1s"
