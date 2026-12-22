@@ -200,6 +200,9 @@ def test_task1_unified_errors_request_id_and_log_correlation(tmp_path, monkeypat
     for rid in (rid_ok, b_401['request_id'], r_403.json()['request_id'], r_404.json()['request_id'], b_422['request_id'], b_500['request_id']):
         matched = logs.find_by_request_id(rid)
         assert matched, f'missing logs for request_id={rid}'
+    stages = {item['stage'] for item in logs.find_by_request_id(rid_ok)
+              if item.get('event') == 'ask.stage'}
+    assert {'catalog', 'intent', 'compile', 'execution', 'database', 'persistence'} <= stages
     ask_logs = [item for item in logs.find_by_request_id(rid_ok) if item.get('event') == 'ask.trace']
     assert len(ask_logs) == 1
     assert ask_logs[0]['trace_id'] == tid_ok

@@ -88,6 +88,9 @@ def _legacy_metric_sql(metric,start,end,dimension=None,data_as_of=None):
 from metrics.catalog import LEGACY_IDS, P1_CONTRACTS, query_constraints
 COMPILER_REGISTRY={**{n:'m1' for n in LEGACY_IDS},**{n:'p1' for n in P1_CONTRACTS}}
 
+from agent.observability import timed_stage
+
+@timed_stage("compile")
 def metric_sql(metric,start,end,dimension=None,data_as_of=None):
     if metric not in COMPILER_REGISTRY or metric not in catalog:raise ValueError('Unknown compiler metric')
     start=date.fromisoformat(start).isoformat();end=date.fromisoformat(end).isoformat()

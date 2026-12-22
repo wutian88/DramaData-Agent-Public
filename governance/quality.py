@@ -31,6 +31,32 @@ def evaluate(tables, config=None):
     return results
 
 
+def evaluate_warnings(tables, cleaning=None, config=None):
+    """Configurable soft warnings for key nulls, duplicates, and per-table daily row-count anomalies."""
+    config = config or Path(__file__).with_name("quality.yaml")
+    raw_cfg = yaml.safe_load(Path(config).read_text(encoding="utf-8")) or {}
+    cfg = raw_cfg.get("warnings") or {}
+    ratio_max = float(cfg.get("daily_change_ratio_max", 10.0))
+    null_thresh = int(cfg.get("key_null_warn_count", 1))
+    dup_thresh = int(cfg.get("duplicate_key_warn_count", 1))
+    warnings = []
+    table_rules = (cleaning or {}).get("table_rules") or {}
+    for table, counts in sorted(table_rules.items()):
+        if int(counts.get("null_key", 0)) >= null_thresh:
+            warnings.append({"rule": "key_null_detected", "table": table, "observed": int(counts["null_key"])})
+        if int(counts.get("deduplicated", 0)) >= dup_thresh:
+            warnings.append({"rule": "duplicate_key_detected", "table": table, "observed": int(counts["deduplicated"])})
+    for table in ("dwd_activity", "dwd_orders", "dwd_spend"):
+        rows = tables.get(table) or []
+        daily = Counter(r["dt"] for r in rows if r.get("dt"))
+        if len(daily) >= 2:
+            vals = [daily[d] for d in sorted(daily)]
+            max_ratio = max(abs(b - a) / max(1, a) for a, b in zip(vals, vals[1:]))
+            if max_ratio > ratio_max:
+                warnings.append({"rule": "row_count_anomaly", "table": table, "observed": round(max_ratio, 3)})
+    return warnings
+
+
 def reconcile(tables, actual_ads):
     # Independent Python accounting path, no warehouse transformation or metric SQL.
     gross = sum(r["amount_cents"] for r in tables["dwd_orders"] if r["status"] in ("paid", "refunded"))

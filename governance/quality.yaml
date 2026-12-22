@@ -6,3 +6,7 @@ rules:
   - {name: order_amount, table: dwd_orders, kind: range, column: amount_cents, min: 0, max: 100000000}
   - {name: spend_amount, table: dwd_spend, kind: range, column: spend_cents, min: 0, max: 100000000}
   - {name: activity_volume, table: dwd_activity, kind: daily_change, column: dt, max: 20}
+warnings:
+  daily_change_ratio_max: 10.0
+  key_null_warn_count: 1
+  duplicate_key_warn_count: 1

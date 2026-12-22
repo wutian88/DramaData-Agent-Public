@@ -116,3 +116,45 @@ def generate_docs():
 def catalog_version():
     import hashlib
     return hashlib.sha256(json.dumps(catalog,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+
+
+def metric_table_dependencies(metric_id):
+    """Return deduplicated [(table_name, date_column), ...] for a metric and its component metrics."""
+    deps = []
+    seen = set()
+
+    def _add(table, col):
+        if table and (table, col) not in seen:
+            seen.add((table, col))
+            deps.append((table, col))
+
+    def _walk(name, visiting):
+        if name in visiting or name not in catalog:
+            return
+        visiting = visiting | {name}
+        m = catalog[name]
+        strategy = m.get('strategy') or {}
+        kind = strategy.get('kind')
+        if kind == 'aggregate':
+            _add(m['numerator']['source'], strategy.get('date_column', 'dt'))
+        elif kind == 'retention':
+            _add('dwd_users', 'install_date')
+            _add('dwd_activity', 'dt')
+        elif kind == 'derived_offset':
+            parent = strategy.get('parent_metric') or strategy.get('base_metric')
+            if parent:
+                _walk(parent, visiting)
+            else:
+                for part in [m.get('numerator'), m.get('denominator'), *m.get('components', [])]:
+                    if part and part.get('source'):
+                        _add(part['source'], 'install_date' if part['source'] == 'dwd_users' else 'dt')
+        else:
+            refs = [v for k, v in strategy.items() if k.endswith('_metric') and isinstance(v, str)]
+            for ref in refs:
+                _walk(ref, visiting)
+            for part in [m.get('numerator'), m.get('denominator'), *m.get('components', [])]:
+                if part and part.get('source'):
+                    _add(part['source'], 'install_date' if part['source'] == 'dwd_users' else 'dt')
+
+    _walk(metric_id, set())
+    return deps

@@ -41,6 +41,12 @@ def compare(question, user, warehouse, runtime, capacity, reauthenticate, previo
     except PlanRejected as exc:
         if str(exc) == "empty_window":
             raise HTTPException(422, "该时段缺少可用数据或留存尚未成熟，请调整日期") from None
+        if str(exc) == "missing_partition":
+            raise HTTPException(422, "所选日期范围存在缺失分区，不能按 0 值处理") from None
+        if str(exc) == "delayed":
+            raise HTTPException(503, "依赖数据尚未更新至所选截至日，请稍后重试或调整日期") from None
+        if str(exc) == "quality_failed":
+            raise HTTPException(503, "数据质量校验未通过，暂无法提供对比结果") from None
         if str(exc) == "access_changed":
             raise HTTPException(403, "权限已变化") from None
         if str(exc) in ("snapshot_changed", "index_changed"):

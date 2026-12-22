@@ -49,6 +49,9 @@ def _resolution_error(exc):
     except ImportError:pass
     return False
 
+from agent.observability import timed_stage
+
+@timed_stage("execution")
 def execute_metric(initial_sql,plan,principal,warehouse,trace,budget=1,deadline_seconds=90,query_timeout=10):
     if not isinstance(plan,SemanticPlan):raise TypeError('immutable SemanticPlan required')
     if not isinstance(budget,int) or not 0<=budget<=2:raise ValueError('repair budget must be 0..2')
@@ -73,7 +76,7 @@ def execute_metric(initial_sql,plan,principal,warehouse,trace,budget=1,deadline_
             remaining=expires-time.monotonic()
             if remaining<=0:raise TimeoutError('query correction deadline exhausted')
             try:
-                rows=warehouse.query(safe,timeout=min(query_timeout,remaining),guarded=True,deadline_seconds=remaining)
+                rows=timed_stage("database")(warehouse.query)(safe,timeout=min(query_timeout,remaining),guarded=True,deadline_seconds=remaining)
                 if time.monotonic()>expires:raise TimeoutError('query correction deadline exhausted')
                 trace.append(dict(step='execution',attempt=corrections,row_count=len(rows)))
                 return rows,safe

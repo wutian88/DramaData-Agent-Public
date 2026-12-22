@@ -39,6 +39,7 @@ def test_equivalence_detects_same_row_count_changed_content():
 def test_nonadmin_errors_do_not_expose_backend_details():
     from agent.engine import ask
     class Snapshot:
+        _test_skip_data_check = True
         def status(self):return {'data_as_of':'2026-01-14'}
         def query(self,*args,**kwargs):raise RuntimeError('hidden_order_id private_path')
     result=ask('付费总额',Principal('f','finance'),Snapshot())
@@ -100,6 +101,7 @@ def test_error_markers_absent_from_http_and_stored_trace(tmp_path,monkeypatch,er
     marker='private_column_and_path_marker'
     calls=[]
     class FailedSnapshot:
+        _test_skip_data_check = True
         def status(self):return {'data_as_of':'2026-01-14'}
         def query(self,*a,**k):
             calls.append(True)

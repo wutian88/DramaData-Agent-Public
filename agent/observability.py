@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import bisect
 import contextvars
+import functools
 import json
 import logging
+import math
 import os
 import re
 import sys
@@ -24,6 +26,7 @@ _REQUEST_ID_RE = re.compile(r'^[0-9a-f]{32}$')
 # --------------------------------------------------------------------------- logging
 
 _SENSITIVE_KEY = re.compile(r'(token|authorization|password|secret|dsn|question|sql|credential)', re.I)
+_LOGGER_LOCK = threading.Lock()
 
 
 class _JsonFormatter(logging.Formatter):
@@ -36,19 +39,22 @@ class _JsonFormatter(logging.Formatter):
 
 def get_logger():
     logger = logging.getLogger(LOGGER_NAME)
-    if not getattr(logger, '_dramadata_configured', False):
-        logger.setLevel(logging.INFO)
-        logger.propagate = True
-        stream = logging.StreamHandler(sys.stderr)
-        stream.setFormatter(_JsonFormatter())
-        logger.addHandler(stream)
-        path = os.getenv('API_LOG_PATH')
-        if path:
-            os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-            handler = logging.FileHandler(path, encoding='utf-8')
-            handler.setFormatter(_JsonFormatter())
-            logger.addHandler(handler)
-        logger._dramadata_configured = True
+    if getattr(logger, '_dramadata_configured', False):
+        return logger
+    with _LOGGER_LOCK:
+        if not getattr(logger, '_dramadata_configured', False):
+            logger.setLevel(logging.INFO)
+            logger.propagate = True
+            stream = logging.StreamHandler(sys.stderr)
+            stream.setFormatter(_JsonFormatter())
+            logger.addHandler(stream)
+            path = os.getenv('API_LOG_PATH')
+            if path:
+                os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+                handler = logging.FileHandler(path, encoding='utf-8')
+                handler.setFormatter(_JsonFormatter())
+                logger.addHandler(handler)
+            logger._dramadata_configured = True
     return logger
 
 
@@ -160,6 +166,8 @@ class MetricsRegistry:
             self._counters[key] = self._counters.get(key, 0.0) + amount
 
     def observe(self, name, value, labels=(), help_text=''):
+        if not math.isfinite(value) or value < 0:
+            return
         key = (name, tuple((k, _label(v)) for k, v in labels))
         index = bisect.bisect_left(self._buckets, value)
         with self._lock:
@@ -221,7 +229,17 @@ def record_http(route, method, status, seconds):
                      help_text='HTTP request latency by route template, method and status')
 
 
-def record_llm_call(outcome, seconds=None):
+def record_llm_call(outcome, seconds=None, usage=None):
+    if current_request_id() and seconds is not None:
+        counts = {}
+        if isinstance(usage, dict):
+            for direction, key in [('input', 'prompt_tokens'), ('output', 'completion_tokens')]:
+                value = usage.get(key)
+                if type(value) is int and 0 <= value < 2**53:
+                    counts[direction + '_units'] = value
+                    REGISTRY.inc('dramadata_llm_tokens_total', (('direction', direction),),
+                                 amount=value, help_text='Provider reported token usage')
+        log_event('ask.model', outcome=outcome, duration_ms=round(seconds * 1000, 3), **counts)
     REGISTRY.inc('dramadata_llm_calls_total', (('outcome', outcome),),
                  help_text='Model provider calls by outcome (ok/http_error/timeout/transport_error/invalid_response)')
     if seconds is not None:
@@ -242,6 +260,13 @@ def record_state_write(backend, operation, outcome):
                  help_text='Application state store write attempts by backend, operation and outcome')
 
 
+def record_data_check(pipeline, status, *, metric=None, warning_count=0):
+    REGISTRY.inc('dramadata_data_checks_total', (('pipeline', pipeline), ('status', status)),
+                 help_text='Runtime data freshness and quality checks by pipeline and outcome')
+    if current_request_id():
+        log_event('ask.data_check', pipeline=pipeline, status=status, metric=metric, warning_count=warning_count)
+
+
 def parse_prometheus(text):
     """Parse the exposition produced by render() into {(name, labels frozenset): value}."""
     samples = {}
@@ -257,3 +282,31 @@ def parse_prometheus(text):
             name, labels = head, frozenset()
         samples[(name, labels)] = float(value)
     return samples
+
+
+def timed_stage(stage):
+    # Synchronous stages have inclusive timings. Only instrument bound requests.
+    def decorate(fn):
+        @functools.wraps(fn)
+        def measured(*args, **kwargs):
+            if not current_request_id():
+                return fn(*args, **kwargs)
+            start = time.perf_counter()
+            outcome = 'ok'
+            try:
+                return fn(*args, **kwargs)
+            except Exception as exc:
+                outcome = 'timeout' if isinstance(exc, TimeoutError) else 'error'
+                raise
+            finally:
+                elapsed = time.perf_counter() - start
+                try:
+                    REGISTRY.observe('dramadata_stage_duration_seconds', elapsed,
+                                     (('stage', stage), ('outcome', outcome)),
+                                     help_text='Inclusive duration of request stages')
+                    log_event('ask.stage', stage=stage, outcome=outcome,
+                              duration_ms=round(elapsed * 1000, 3))
+                except Exception:
+                    pass  # Keep the original result or exception.
+        return measured
+    return decorate

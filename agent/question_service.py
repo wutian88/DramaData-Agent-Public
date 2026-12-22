@@ -125,6 +125,7 @@ def build_question_service(*, state, application_state, warehouse, routing_activ
         # persistence: not_started | persisted | failed_persisted | unknown | not_persisted
         outcome = {'persistence': 'not_started', 'status': None}
 
+        @obs.timed_stage("persistence")
         def write(operation, fn):
             try:
                 result_ = fn()
@@ -317,8 +318,11 @@ def build_question_service(*, state, application_state, warehouse, routing_activ
             if acquired:
                 capacity.release()
             # Assigning trace_id is not evidence of a write; persistence is logged separately.
-            obs.record_question(state_backend, outcome['persistence'], time.monotonic() - started)
-            obs.log_event('ask.trace', trace_id=tid, backend=state_backend,
-                          persistence=outcome['persistence'], result_status=outcome['status'])
+            try:
+                obs.record_question(state_backend, outcome['persistence'], time.monotonic() - started)
+                obs.log_event('ask.trace', trace_id=tid, backend=state_backend,
+                              persistence=outcome['persistence'], result_status=outcome['status'])
+            except Exception:
+                pass
 
     return handle

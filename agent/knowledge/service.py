@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import time
 from agent.auth import ROLE_POLICY, allowed_metric, policy_version
+from agent.observability import timed_stage
 from .embeddings import tokens
 from .vector import BoundedQdrantVectors as QdrantVectors,UnavailableVectors
 from .effectiveness import current_day,day_number,effective
@@ -68,21 +69,51 @@ class KnowledgeService:
         self._verify_remote = remote is not None and vector is None
         vector_path=store.base/('derived-qdrant-f32' if prepared else 'qdrant')/self.data['index_id']
         if not prepared:vector_path.parent.mkdir(parents=True,exist_ok=True)
+        self._vector_spec = None if vector is not None else dict(
+            prepared=prepared, remote=remote, vector_path=vector_path,
+            dimensions=store.embedder.dimensions,
+            memory_bytes=store.config['vector_worker_memory_bytes'],
+            embedder_version=store.embedder.version,
+        )
+        self._last_vector_recovery = -float('inf')
         try:
             if vector is not None:self.vector=vector
-            elif remote is not None:
-                self.vector=QdrantVectors(self.data['path'],vector_path,store.embedder.dimensions,
-                    memory_bytes=store.config['vector_worker_memory_bytes'],remote=remote)
-            elif prepared:
-                from .derived import DerivedBoundedVectors
-                self.vector=DerivedBoundedVectors(self.data['path'],vector_path,store.embedder.version)
-            else:
-                self.vector=QdrantVectors(self.data['path'],vector_path,store.embedder.dimensions,
-                    memory_bytes=store.config['vector_worker_memory_bytes'])
+            else:self.vector=self._build_vector()
         except ValueError:
             self._validator.close()
             raise  # Integrity failure is never an availability downgrade.
         except Exception:self.vector=UnavailableVectors()
+
+    def _build_vector(self, start_timeout=None):
+        spec=self._vector_spec
+        st=30 if start_timeout is None else min(30, max(0.001, float(start_timeout)))
+        if spec['remote'] is not None:
+            return QdrantVectors(self.data['path'],spec['vector_path'],spec['dimensions'],
+                memory_bytes=spec['memory_bytes'],remote=spec['remote'],start_timeout=st)
+        if spec['prepared']:
+            from .derived import DerivedBoundedVectors
+            return DerivedBoundedVectors(self.data['path'],spec['vector_path'],spec['embedder_version'])
+        return QdrantVectors(self.data['path'],spec['vector_path'],spec['dimensions'],
+            memory_bytes=spec['memory_bytes'],start_timeout=st)
+
+    def _maybe_recover_vector(self, timeout=None):
+        if getattr(self.vector,'available',True) or self._vector_spec is None:
+            return
+        now=time.monotonic()
+        cooldown=float(self.config.get('vector_recovery_cooldown_seconds',5.0))
+        if now-self._last_vector_recovery<cooldown:
+            return
+        self._last_vector_recovery=now
+        old=self.vector
+        try:
+            rebuilt=self._build_vector(start_timeout=timeout)
+        except (ValueError, TimeoutError):
+            raise
+        except Exception:
+            return
+        self.vector=rebuilt
+        try:old.close()
+        except Exception:pass
 
     def __enter__(self):return self
     def __exit__(self,*args):self.close()
@@ -201,6 +232,7 @@ class KnowledgeService:
         ]
         return reordered, dict(enabled=True, applied=True, candidate_count=len(head), fallback_reason=None), None
 
+    @timed_stage("rag")
     def retrieve(self, query, principal, k=5, *, include_diagnostics=False):
         if principal.role not in ROLE_POLICY or not isinstance(query,str) or not query.strip() or len(query)>self.config['max_query_chars']:
             raise ValueError('invalid knowledge query or principal')
@@ -248,6 +280,7 @@ class KnowledgeService:
             try:
                 if not acquired:
                     raise TimeoutError('vector integrity check timed out')
+                self._maybe_recover_vector(timeout=max(.001, deadline-time.monotonic()))
                 self.vector.verify(timeout=max(.001, deadline-time.monotonic()))
             except Exception:
                 result.update(status='unavailable', degraded=['vector_integrity_unverified'])
@@ -272,20 +305,22 @@ class KnowledgeService:
             if not acquired:raise TimeoutError()
             try:
                 if time.monotonic()>=dense_deadline:raise TimeoutError()
+                self._maybe_recover_vector(timeout=max(.001, dense_deadline-time.monotonic()))
                 if not getattr(self.vector,'available',True):raise RuntimeError('vector unavailable')
                 v=self.store.embedder.encode([query],query=True,timeout=max(.001,dense_deadline-time.monotonic()))[0]
                 remaining=dense_deadline-time.monotonic()
                 if remaining<=0:raise TimeoutError()
-                try:
-                    lanes['dense']=self.vector.search(v,principal.role,max(k*3,10),timeout=remaining,as_of=day)
-                    diag_counts['dense_hits']=len(lanes['dense'])
-                except TimeoutError:
-                    dense_timed_out = True
-                    raise
+                lanes['dense']=self.vector.search(v,principal.role,max(k*3,10),timeout=remaining,as_of=day)
+                diag_counts['dense_hits']=len(lanes['dense'])
             finally:self._lock.release()
+        except TimeoutError:
+            dense_timed_out = True
+            result['degraded'].append('dense_timeout' if strict else 'dense_unavailable')
+            if not strict:
+                pass
         except Exception:
-            result['degraded'].append('dense_timeout' if strict and dense_timed_out else 'dense_unavailable')
-            if strict and not dense_timed_out:
+            result['degraded'].append('dense_unavailable')
+            if strict:
                 result['status']='unavailable'
                 return self._finish(result,start,include_diagnostics=include_diagnostics,diag_counts=diag_counts)
         if time.monotonic()>deadline:

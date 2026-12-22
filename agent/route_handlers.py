@@ -145,6 +145,34 @@ def workflow_answer(wf, batch, *, metric, asof, plan_with_versions, base_result)
             ),
             batch,
         )
+    if wf_status == 'quality_failed':
+        return (
+            base_result(
+                behavior='error',
+                route='workflow',
+                workflow_status='quality_failed',
+                error_category='quality_failed',
+                metric=metric,
+                snapshot=wf.get('snapshot'),
+                plan=plan_with_versions,
+                answer=wf.get('message') or '数据质量校验未通过，暂无法提供该指标结果，请联系管理员核查发布批次。',
+            ),
+            batch,
+        )
+    if wf_status in ('missing_partition', 'delayed'):
+        return (
+            base_result(
+                behavior='clarify',
+                route='clarify',
+                workflow_status=wf_status,
+                error_category=wf_status,
+                metric=metric,
+                snapshot=wf.get('snapshot'),
+                plan=plan_with_versions,
+                answer=wf.get('message') or '数据分区或新鲜度未满足查询要求，请调整日期范围或稍后重试。',
+            ),
+            batch,
+        )
     if wf_status == 'execution_error':
         return (
             base_result(
@@ -193,8 +221,10 @@ def workflow_answer(wf, batch, *, metric, asof, plan_with_versions, base_result)
             data_as_of=snap_asof,
             result_type=wf.get('result_type'),
             dimension_semantics=wf.get('dimension_semantics'),
+            data_check=wf.get('data_check'),
+            data_quality_warnings=wf.get('data_quality_warnings'),
             plan=plan_with_versions,
-            answer=f"结果：{json.dumps(wf.get('rows', []), ensure_ascii=False)}。快照版本：{snap_ver}，数据截至 {snap_asof}。",
+            answer=f"结果：{json.dumps(wf.get('rows', []), ensure_ascii=False)}。快照版本：{snap_ver}，数据截至 {snap_asof}。{wf.get('warning_note', '')}",
         ),
         batch,
     )

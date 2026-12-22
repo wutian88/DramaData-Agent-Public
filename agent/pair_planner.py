@@ -5,6 +5,7 @@ import json
 
 from agent.analysis_report import report
 from agent.auth import allowed_metric, policy_version
+from agent.data_checks import use_data_check_pipeline
 from agent.demo_comparison import LABELS, pair_intent, parse_pair
 from agent.knowledge.answer import explain
 from agent.knowledge.evaluation import validate_source_citation
@@ -110,14 +111,23 @@ def analyze(question, principal, warehouse, service, generate, *, slot=nullconte
         batch = snapshot.current_batch()
         if not batch or batch != status["batch_id"] or snapshot.status()["version"] != status["version"]:
             raise PlanRejected("snapshot_changed")
-        for code, source in zip(codes, sources, strict=True):
-            result = registry.execute(code, principal, snapshot, **params)
-            if result["status"] == "empty":
-                raise PlanRejected("empty_window")
-            if (result["status"] != "ok" or result["metric"] != code
-                    or result["snapshot"]["batch_id"] != batch or result["params"] != params):
-                raise PlanRejected("workflow_failed")
-            parts.append(dict(behavior="answer", metric=code, rows=result["rows"], plan=params,
-                              published_batch=batch, definition=source["definition"], citations=source["citations"]))
+        with use_data_check_pipeline("pair"):
+            for code, source in zip(codes, sources, strict=True):
+                result = registry.execute(code, principal, snapshot, **params)
+                if result["status"] in ("quality_failed", "missing_partition", "delayed"):
+                    raise PlanRejected(result["status"])
+                if result["status"] == "empty":
+                    raise PlanRejected("empty_window")
+                if (result["status"] != "ok" or result["metric"] != code
+                        or result["snapshot"]["batch_id"] != batch or result["params"] != params):
+                    raise PlanRejected("workflow_failed")
+                part = dict(behavior="answer", metric=code, rows=result["rows"], plan=params,
+                            published_batch=batch, definition=source["definition"], citations=source["citations"])
+                if result.get("data_check"):
+                    part["data_check"] = result["data_check"]
+                if result.get("data_quality_warnings"):
+                    part["data_quality_warnings"] = result["data_quality_warnings"]
+                    part["warning_note"] = result.get("warning_note", "")
+                parts.append(part)
     check_access()
     return dict(plan=plan, batch=batch, index_id=index, parts=parts, report=report(parts[1], parts[0]))

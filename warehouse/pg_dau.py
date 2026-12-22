@@ -955,6 +955,16 @@ class _PinnedPgSnapshotView:
     def status(self) -> dict | None:
         return dict(self._status_meta) if self._status_meta is not None else None
 
+    def inspect_freshness_and_quality(self, metric_id: str, start: str, end: str, *, expected_as_of: str | None = None) -> dict:
+        meta = self.status()
+        if not meta or not meta.get('data_as_of'):
+            return {'status': 'quality_failed', 'reason': 'no_published_snapshot', 'stale_tables': {}, 'missing_partitions': {}, 'failed_rules': ['no_published_snapshot'], 'latest_build_failed': False, 'quality_warnings': []}
+        asof = str(meta['data_as_of'])
+        target_end = max(end, expected_as_of) if expected_as_of else end
+        if asof < target_end:
+            return {'status': 'delayed', 'stale_tables': {'dwd_activity': asof}, 'missing_partitions': {}, 'failed_rules': [], 'latest_build_failed': False, 'quality_warnings': []}
+        return {'status': 'ok', 'stale_tables': {}, 'missing_partitions': {}, 'failed_rules': [], 'latest_build_failed': False, 'quality_warnings': []}
+
     def query(
         self,
         sql: str,
@@ -1023,6 +1033,16 @@ class PgDauWarehouse:
             'source_snapshot_version': row['source_snapshot_version'],
             'schema_version': row['schema_version'],
         }
+
+    def inspect_freshness_and_quality(self, metric_id: str, start: str, end: str, *, expected_as_of: str | None = None) -> dict:
+        meta = self.status()
+        if not meta or not meta.get('data_as_of'):
+            return {'status': 'quality_failed', 'reason': 'no_published_snapshot', 'stale_tables': {}, 'missing_partitions': {}, 'failed_rules': ['no_published_snapshot'], 'latest_build_failed': False, 'quality_warnings': []}
+        asof = str(meta['data_as_of'])
+        target_end = max(end, expected_as_of) if expected_as_of else end
+        if asof < target_end:
+            return {'status': 'delayed', 'stale_tables': {'dwd_activity': asof}, 'missing_partitions': {}, 'failed_rules': [], 'latest_build_failed': False, 'quality_warnings': []}
+        return {'status': 'ok', 'stale_tables': {}, 'missing_partitions': {}, 'failed_rules': [], 'latest_build_failed': False, 'quality_warnings': []}
 
     def current_batch(self) -> str | None:
         """Return active batch_id if a batch is currently published, else None."""

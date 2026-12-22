@@ -30,6 +30,7 @@ from metrics.catalog import catalog_version
 
 class _CountingFakeWarehouse:
     storage = 'local'
+    _test_skip_data_check = True
 
     def __init__(self, asof: str = '2026-01-05'):
         self.asof = asof

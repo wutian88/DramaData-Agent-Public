@@ -19,6 +19,9 @@ def embedding(text):
     norm=np.linalg.norm(vector)
     return vector/norm if norm else vector
 
+from agent.observability import timed_stage
+
+@timed_stage("catalog")
 def retrieve(question,principal,k=8,schema_only=False):
     # Filter documents BEFORE constructing/querying index. Unauthorized docs are never embedded.
     docs=[]

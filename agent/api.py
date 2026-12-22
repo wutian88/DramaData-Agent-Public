@@ -1,4 +1,5 @@
 """Authenticated API. Warehouse reads are always published snapshot reads."""
+import ipaddress
 import json
 import os
 import sqlite3
@@ -41,6 +42,17 @@ class AskRequest(BaseModel):
 
 
 OPS_DEFAULT_HOSTS = frozenset({'127.0.0.1', '::1'})
+
+
+def _is_loopback(host):
+    if not host:
+        return False
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    mapped = getattr(addr, 'ipv4_mapped', None)
+    return mapped.is_loopback if mapped is not None else addr.is_loopback
 
 
 def create_app(root=None, storage=None, *, warehouse=None, routing_enabled=None, knowledge_retriever=None, workflow_registry=None, application_state=None, ops_allowed_hosts=None, pair_runtime=None):
@@ -121,15 +133,19 @@ def create_app(root=None, storage=None, *, warehouse=None, routing_enabled=None,
             response.headers['X-Request-ID'] = rid
             return response
         finally:
-            elapsed = time.perf_counter() - started
-            route = request.scope.get('route')
-            template = getattr(route, 'path', None) or '__unmatched__'
-            obs.record_http(template, request.method, status, elapsed)
-            obs.log_event('http.request', method=request.method, route=template, status=status,
-                          duration_ms=round(elapsed * 1000, 2),
-                          error_code=getattr(request.state, 'error_code', None),
-                          trace_id=getattr(request.state, 'trace_id', None))
-            obs.reset_request_id(token)
+            try:
+                elapsed = time.perf_counter() - started
+                route = request.scope.get('route')
+                template = getattr(route, 'path', None) or '__unmatched__'
+                obs.record_http(template, request.method, status, elapsed)
+                obs.log_event('http.request', method=request.method, route=template, status=status,
+                              duration_ms=round(elapsed * 1000, 2),
+                              error_code=getattr(request.state, 'error_code', None),
+                              trace_id=getattr(request.state, 'trace_id', None))
+            except Exception:
+                pass
+            finally:
+                obs.reset_request_id(token)
 
     @contextmanager
     def state():
@@ -170,7 +186,7 @@ def create_app(root=None, storage=None, *, warehouse=None, routing_enabled=None,
     def ops_metrics(request: Request):
         # Loopback-only ops scrape; contains no business data or identifiers.
         host = request.client.host if request.client else None
-        if host not in ops_hosts:
+        if not (host in ops_hosts or (ops_allowed_hosts is None and _is_loopback(host))):
             raise HTTPException(403, '仅允许本机运维采集')
         return PlainTextResponse(obs.REGISTRY.render(), media_type='text/plain; version=0.0.4')
 

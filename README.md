@@ -25,6 +25,18 @@
 4. **双指标对比与多轮追问**
    - `/compare`（`agent/pair_route.py`、`agent/pair_planner.py`、`agent/pair_followup.py`）支持合法双指标并行工作流对照、独立知识库引用核验、看板展示、历史回放与 Excel 导出。
 
+5. **数据新鲜度与质量检查**
+   - 查询“昨天新增用户是多少”时，先鉴权，再按指标依赖核对快照和发布范围。缺少必要分区时提示数据未就绪，避免把不完整数据解释为零新增。空键、去重和行数异常按规则告警。
+   - [数据质量测试](tests/test_freshness_quality_checks.py)覆盖首日分区缺失、历史窗口、零值、权限优先和双指标查询。可用 `python -m pytest -q tests/test_freshness_quality_checks.py` 单独验证。
+
+6. **请求追踪与失败恢复**
+   - 从响应头 `X-Request-ID` 关联结构化日志中的 `ask.stage`、`ask.data_check` 和 `ask.trace`。父阶段耗时包含子阶段，不宜直接相加。通过 [故障注入测试](tests/test_fault_injection_phase4.py) 查看模型限流、查询超时与检索降级场景。
+   - 本地服务默认只允许回环地址抓取 `/ops/metrics`。配置 Prometheus 抓取后，可用以下 PromQL 查看各阶段最近五分钟的 P95 耗时（秒）。请求 ID 不作为指标标签。
+
+```promql
+histogram_quantile(0.95, sum by (le, stage) (rate(dramadata_stage_duration_seconds_bucket[5m])))
+```
+
 ---
 
 ## 快速启动（离线 Mock / 合成演示）
@@ -80,7 +92,7 @@ streamlit run app/main.py
 
 1. **合成业务数据**：项目内全部指标数据、表记录与文档语料均为公开展示与教学研究编写的合成数据，不涉及真实企业数据或线上生产流量。
 2. **验证与评测边界**：
-   - 公开展示仓在独立隔离虚拟环境中已完成 **`1626 passed, 35 skipped, 4 xfailed`**（`0 failed`）全量离线回归及 `scripts.public_showcase_demo` **6 链路闭环演示（`6/6`）**，均基于 `LLM_MODE=mock` 与确定性假嵌入运行。
+   - 公开展示仓在独立隔离虚拟环境中已完成 **`1641 passed, 35 skipped, 4 xfailed, 1 warning`**（`0 failed`）全量离线回归及 `scripts.public_showcase_demo` **6 链路闭环演示（`6/6`）**，均基于 `LLM_MODE=mock` 与确定性假嵌入运行。
    - 如需接入真实模型或外部向量服务，须自行配置本地 API Key 并显式开启相关开关；不得将公开仓离线通过率包装为真实模型效果或生产环境指标。
 3. **可选依赖环境与 HDFS/Spark `datanode` 内存覆盖建议**：
    - 完整 PostgreSQL + Qdrant TLS 集成测试及 HDFS/Spark 原生集成测试需在启动对应 Docker 服务并设置隔离环境变量后运行，未启用时相关用例按环境条件自动跳过（`35 skipped`）。

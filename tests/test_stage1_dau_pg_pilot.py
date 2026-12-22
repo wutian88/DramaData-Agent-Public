@@ -189,6 +189,14 @@ def _make_readonly_duckdb_warehouse(tmp_path: Path, duckdb_path: Path, *, versio
             'INSERT INTO active_snapshot (storage, version) VALUES (?, ?) ON CONFLICT(storage) DO UPDATE SET version=excluded.version',
             ('local', version),
         )
+        from datetime import date as _date, timedelta as _timedelta
+        start_d = _date(2026, 1, 1)
+        end_d = _date.fromisoformat(data_as_of)
+        dts = [(start_d + _timedelta(days=i)).isoformat() for i in range((end_d - start_d).days + 1)] if end_d >= start_d else [data_as_of]
+        con.executemany(
+            'INSERT INTO publish_registry VALUES (?, ?, ?, ?, ?, ?)',
+            [(t, d, version, 'published', now, version) for t in ('dwd_users', 'dwd_activity') for d in dts],
+        )
         con.commit()
     return wh
 

@@ -18,6 +18,8 @@ from agent.live_sql import (
     validate_live_output,
 )
 from agent.session_auth import validate_session_context
+from agent.observability import timed_stage
+from agent.data_checks import format_check_message, format_warning_note, is_true_zero, run_data_check
 
 
 def _json(value):
@@ -62,6 +64,7 @@ def is_direct_sql(question: str) -> bool:
     return False
 
 
+@timed_stage("planning")
 def plan_live_question(question,principal,asof,*,session=None,llm=None,allow_direct_sql=False,started=None):
     """Phase A of live SQL pipeline: pre-checks + rule-free LLM parameter extraction.
 
@@ -176,6 +179,13 @@ def execute_planned_metric(planned,principal,warehouse,*,variant='C',deadline_se
     if plan['end']>asof:
         return finish('clarify',f'数据快照已变化，日期范围超出当前数据截至日（{asof}）。','system_validation','invalid_date_window')
 
+    data_check=run_data_check(warehouse,metric,plan['start'],plan['end'],pipeline='single_live',expected_as_of=asof)
+    trace.append(dict(step='data_check',status=data_check['status'],warning_count=len(data_check['quality_warnings'])))
+    if data_check['status']=='quality_failed':
+        return finish('error',format_check_message(data_check),'data_quality','quality_failed')
+    if data_check['status'] in ('missing_partition','delayed'):
+        return finish('clarify',format_check_message(data_check),'data_quality',data_check['status'])
+
     whole_deadline=float(os.getenv('SQL_REPAIR_DEADLINE_SECONDS','90')) if deadline_seconds is None else float(deadline_seconds)
     runtime=float(os.getenv('QUERY_TIMEOUT_SECONDS','30' if getattr(warehouse,'storage',None)=='hdfs' else '10'))
     if not math.isfinite(whole_deadline) or not math.isfinite(runtime) or whole_deadline<=0 or runtime<=0:
@@ -205,14 +215,22 @@ def execute_planned_metric(planned,principal,warehouse,*,variant='C',deadline_se
         rows,safe=execute_metric(sql,frozen,principal,warehouse,trace,budget=budget,
                                  deadline_seconds=remaining,query_timeout=min(runtime,remaining))
         result.update(sql=safe,rows=rows)
+    except TimeoutError as exc:
+        trace.append(dict(step='query_error',error=type(exc).__name__,
+                          reason=str(exc) if principal.role=='admin' else 'Query timed out'))
+        return finish('error','查询执行超时，请缩小查询范围或稍后重试。','execution_error','query_timeout')
     except Exception as exc:
         trace.append(dict(step='query_error',error=type(exc).__name__,
                           reason=str(exc) if principal.role=='admin' else 'Query execution or guard failed'))
         return finish('error','查询内部校验或执行失败，请查看本身份可读 trace。','execution_error','guard_or_execution_error')
 
     immature=(date.fromisoformat(plan['end'])+timedelta(days=query_constraints(metric)['maturity_lag_days'])).isoformat()>asof
+    if is_true_zero(result['rows'], data_check):
+        result['data_check']='true_zero'
+    if data_check['quality_warnings']:
+        result['data_quality_warnings']=data_check['quality_warnings']
     description=('部分或全部 cohort 未成熟；成熟 cohort 的数字见结果，未成熟返回 NULL：'+json.dumps(result['rows'],ensure_ascii=False)) if immature else '结果：'+json.dumps(result['rows'],ensure_ascii=False)
-    return finish('answer',description+' 指标口径：'+result['definition']+'。数据截至 '+asof+'。','model',None)
+    return finish('answer',description+' 指标口径：'+result['definition']+'。数据截至 '+asof+'。'+format_warning_note(data_check),'model',None)
 
 
 def ask(question,principal,warehouse,session=None,mode='mock',variant='C',*,allow_direct_sql=False,llm=None,knowledge_retriever=None):
@@ -248,6 +266,7 @@ def ask(question,principal,warehouse,session=None,mode='mock',variant='C',*,allo
     started=time.perf_counter(); trace=[]
     asof=warehouse.status().get('data_as_of')
     result=dict(behavior='clarify',answer='',rows=[],sql=None,metric=None,definition='',data_as_of=asof,trace=trace,plan={},mode=mode)
+    @timed_stage('database')
     def query_once(sql):
         deadline=float(os.getenv('SQL_REPAIR_DEADLINE_SECONDS','90'));runtime=float(os.getenv('QUERY_TIMEOUT_SECONDS','30' if getattr(warehouse,'storage',None)=='hdfs' else '10'))
         if not math.isfinite(deadline) or not math.isfinite(runtime) or deadline<=0 or runtime<=0:raise ValueError('invalid query budgets')
@@ -281,6 +300,14 @@ def ask(question,principal,warehouse,session=None,mode='mock',variant='C',*,allo
             trace.append(dict(step='guard',accepted=False,error=str(exc) if principal.role=='admin' else type(exc).__name__))
             return finish('refuse','SQL 不符合查询安全规则。')
         try: result.update(sql=sql,rows=query_once(sql))
+        except TimeoutError:
+            trace.append(dict(step='execution',error='TimeoutError'))
+            result['error_category']='query_timeout'
+            return finish('refuse','查询执行超时，请稍后重试。')
+        except TimeoutError:
+            trace.append(dict(step='baseline_error',error='TimeoutError',reason=None))
+            result['error_category']='query_timeout'
+            return finish('error','Schema-only 模型查询超时；没有切换到 Mock。')
         except Exception as exc:
             trace.append(dict(step='execution',error=str(exc) if principal.role=='admin' else type(exc).__name__)); return finish('refuse','查询执行失败。')
         return finish('answer','查询成功；数据截至 '+asof+'。')
@@ -301,6 +328,10 @@ def ask(question,principal,warehouse,session=None,mode='mock',variant='C',*,allo
             result.update(metric=metric,sql=sql,rows=rows,definition='Schema-only 真实模型 SQL；未提供指标语义层口径。')
             trace.append(dict(step='execution',row_count=len(rows)))
             return finish('answer','查询完成；数据截至 '+asof+'。')
+        except TimeoutError:
+            trace.append(dict(step='baseline_error',error='TimeoutError',reason=None))
+            result['error_category']='query_timeout'
+            return finish('error','Schema-only 模型查询超时；没有切换到 Mock。')
         except Exception as exc:
             trace.append(dict(step='baseline_error',error=type(exc).__name__,reason=str(exc) if isinstance(exc,GuardError) and principal.role=='admin' else None))
             return finish('error','Schema-only 模型查询失败；没有切换到 Mock。')
@@ -324,6 +355,14 @@ def ask(question,principal,warehouse,session=None,mode='mock',variant='C',*,allo
     else:
         try: sql=metric_sql(metric,plan['start'],plan['end'],plan['dimension'],asof)
         except ValueError: return finish('clarify','请使用受支持的日期和维度。')
+    data_check=run_data_check(warehouse,metric,plan['start'],plan['end'],pipeline='single_mock',expected_as_of=asof)
+    trace.append(dict(step='data_check',status=data_check['status'],warning_count=len(data_check['quality_warnings'])))
+    if data_check['status']=='quality_failed':
+        result['error_category']='quality_failed'
+        return finish('error',format_check_message(data_check))
+    if data_check['status'] in ('missing_partition','delayed'):
+        result['error_category']=data_check['status']
+        return finish('clarify',format_check_message(data_check))
     try:
         if variant=='A':
             safe=validate_sql(sql,principal)
@@ -335,10 +374,18 @@ def ask(question,principal,warehouse,session=None,mode='mock',variant='C',*,allo
             budget=int(os.getenv('SQL_REPAIR_BUDGET','1')) if variant=='C' else 0
             rows,safe=execute_metric(sql,frozen,principal,warehouse,trace,budget=budget,deadline_seconds=float(os.getenv('SQL_REPAIR_DEADLINE_SECONDS','90')),query_timeout=float(os.getenv('QUERY_TIMEOUT_SECONDS','30' if getattr(warehouse,'storage',None)=='hdfs' else '10')))
         result.update(sql=safe,rows=rows)
+    except TimeoutError:
+        trace.append(dict(step='query_error',error='TimeoutError',reason='Query timed out'))
+        result['error_category']='query_timeout'
+        return finish('refuse','查询执行超时，请稍后重试。')
     except Exception as exc:
         trace.append(dict(step='query_error',error=type(exc).__name__,reason=str(exc) if principal.role=='admin' else 'Query rejected or failed'))
         return finish('refuse','查询未通过校验或执行失败，请查看本身份可读 trace。')
     immature=(date.fromisoformat(plan['end'])+timedelta(days=query_constraints(metric)['maturity_lag_days'])).isoformat()>asof
+    if is_true_zero(result['rows'], data_check):
+        result['data_check']='true_zero'
+    if data_check['quality_warnings']:
+        result['data_quality_warnings']=data_check['quality_warnings']
     description=('部分或全部 cohort 未成熟；成熟 cohort 的数字见结果，未成熟返回 NULL：'+json.dumps(result['rows'],ensure_ascii=False)) if immature else '结果：'+json.dumps(result['rows'],ensure_ascii=False)
     default=' 未指定日期，默认最近'+str(int(os.getenv('RECENT_DAYS','7')))+'天（以已发布日期为锚点）。' if plan['defaulted'] else ''
-    return finish('answer',description+' 指标口径：'+result['definition']+'。数据截至 '+asof+'。'+default)
+    return finish('answer',description+' 指标口径：'+result['definition']+'。数据截至 '+asof+'。'+default+format_warning_note(data_check))

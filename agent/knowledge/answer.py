@@ -470,6 +470,9 @@ def _arbitrate_metric(query, wanted, chunks, principal, expected_index_id):
     return best[1] if best else None
 
 
+from agent.observability import timed_stage
+
+@timed_stage("knowledge")
 def explain(query,principal,retriever=None):
     from . import retrieve
     base=dict(behavior='refuse',answer='知识库中没有相关说明。',rows=[],sql=None,

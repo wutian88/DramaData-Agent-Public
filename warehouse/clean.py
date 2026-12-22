@@ -17,16 +17,17 @@ KEYS = {"dwd_users": ["user_id"], "dwd_activity":["event_id"], "dwd_orders":["or
 
 def clean(raw):
     raw=normalize_raw(raw)
-    out = {}; hits = Counter(); counts = {}
+    out = {}; hits = Counter(); counts = {}; table_hits = {}
     for table, schema in SCHEMAS.items():
         records = raw.get(SOURCES[table], [])
         seen = set(); good = []
+        t_hits = Counter()
         user_keys = {u["user_id"] for u in out.get("dwd_users", [])}
         order_map = {o["order_id"]:o for o in out.get("dwd_orders", [])}
         for row in records:
             r = {k: row.get(k) for k in schema}
             if any(r.get(k) is None for k in KEYS[table]):
-                hits["null_key"] += 1; continue
+                hits["null_key"] += 1; t_hits["null_key"] += 1; continue
             if table == "dwd_refunds":
                 order = order_map.get(r["order_id"])
                 if order is None or order["status"] not in ("paid", "refunded"):
@@ -54,8 +55,9 @@ def clean(raw):
                 hits["invalid_record"] += 1; continue
             key = tuple(r[k] for k in KEYS[table])
             if key in seen:
-                hits["deduplicated"] += 1; continue
+                hits["deduplicated"] += 1; t_hits["deduplicated"] += 1; continue
             seen.add(key); good.append(r)
         out[table] = good
         counts[table] = {"before": len(records), "after": len(good), "removed":len(records)-len(good)}
-    return out, {"rules":dict(hits), "row_counts":counts, "deduplicated":hits["deduplicated"]}
+        table_hits[table] = dict(t_hits)
+    return out, {"rules":dict(hits), "table_rules":table_hits, "row_counts":counts, "deduplicated":hits["deduplicated"]}

@@ -143,13 +143,13 @@ class BoundedQdrantVectors:
     @property
     def available(self):return self.worker.process.is_alive()
 
-    def __init__(self,directory,path,dimensions,*,memory_bytes=512*1024**2,worker_target=None,remote=None):
+    def __init__(self,directory,path,dimensions,*,memory_bytes=512*1024**2,worker_target=None,remote=None,start_timeout=30):
         from .resources import BoundedWorker
         args = (str(directory), str(path), dimensions)
         if remote is not None:
             args += (remote,)
         self.worker=BoundedWorker(worker_target or _vector_worker,
-            args,memory_bytes=memory_bytes,start_timeout=30)
+            args,memory_bytes=memory_bytes,start_timeout=start_timeout)
 
     def search(self,vector,role,k,*,timeout=5,as_of=None):
         return self.worker.call((vector,role,k,as_of),timeout=timeout)

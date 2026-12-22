@@ -10,6 +10,7 @@ from typing import Callable
 from functools import partial
 
 from agent.auth import allowed_metric, policy_version
+from agent.data_checks import format_check_message, format_warning_note, is_true_zero, run_data_check
 from agent.planner.execution import SemanticPlan, execute_metric
 from metrics.catalog import catalog, catalog_version, query_constraints, result_type
 from metrics.sql import metric_sql
@@ -53,8 +54,8 @@ def _run_catalog_workflow(
     snap_meta = _snapshot_meta(warehouse.status() if warehouse is not None else None)
     asof = snap_meta.get('data_as_of')
 
-    def build_result(status: str, *, error_category: str | None = None, rows=None, sql=None) -> dict:
-        return {
+    def build_result(status: str, *, error_category: str | None = None, rows=None, sql=None, **extra) -> dict:
+        out = {
             'workflow': f'{metric}_query',
             'metric': metric,
             'status': status,
@@ -69,6 +70,8 @@ def _run_catalog_workflow(
             'policy_version': policy_version(),
             'trace': trace,
         }
+        out.update(extra)
+        return out
 
     # Pre-execution RBAC check before parameter inspection or warehouse access.
     if not allowed_metric(principal, metric):
@@ -98,6 +101,16 @@ def _run_catalog_workflow(
         return build_result('invalid_params', error_category='unsupported_dimension')
 
     trace.append({'step': 'workflow_validation', 'accepted': True, 'params': params})
+
+    data_check = run_data_check(warehouse, metric, start, end, pipeline='single_routed', expected_as_of=asof)
+    trace.append({'step': 'data_check', 'status': data_check['status'], 'warning_count': len(data_check['quality_warnings'])})
+    if data_check['status'] in ('quality_failed', 'missing_partition', 'delayed'):
+        return build_result(
+            data_check['status'],
+            error_category=data_check['status'],
+            data_check=data_check,
+            message=format_check_message(data_check),
+        )
 
     whole_deadline = (
         float(os.getenv('SQL_REPAIR_DEADLINE_SECONDS', '90'))
@@ -139,7 +152,13 @@ def _run_catalog_workflow(
     is_empty = (len(rows) == 0) or all(r.get('value') is None for r in rows)
     status = 'empty' if is_empty else 'ok'
     trace.append({'step': 'workflow_complete', 'status': status, 'row_count': len(rows)})
-    return build_result(status, rows=rows, sql=safe_sql)
+    extra = {'rows': rows, 'sql': safe_sql}
+    if is_true_zero(rows, data_check):
+        extra['data_check'] = 'true_zero'
+    if data_check['quality_warnings']:
+        extra['data_quality_warnings'] = data_check['quality_warnings']
+        extra['warning_note'] = format_warning_note(data_check)
+    return build_result(status, **extra)
 
 
 @dataclass(frozen=True)

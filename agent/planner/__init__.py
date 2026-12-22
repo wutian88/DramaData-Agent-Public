@@ -8,6 +8,9 @@ class UnsupportedDimension(ValueError):
     pass
 
 
+from agent.observability import timed_stage
+
+@timed_stage("intent")
 def parse_question(question,data_as_of,session=None):
     q=question.casefold(); previous=(session or {}).get('plan',session or {})
     # Longest exact label wins over substrings (e.g. net revenue over revenue).

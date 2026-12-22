@@ -16,10 +16,24 @@ from agent.llm.budget import (
 )
 
 
+def _parse_retry_after(headers):
+    raw = headers.get('retry-after') or headers.get('Retry-After') if headers else None
+    if raw is None:
+        return None
+    try:
+        val = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(val) or val < 0:
+        return None
+    return min(val, 60.0)
+
+
 class LLMHTTPError(RuntimeError):
-    def __init__(self,status_code,request_id=None,evidence_id=None,provider_code=None):
+    def __init__(self,status_code,request_id=None,evidence_id=None,provider_code=None,retry_after=None):
         self.status_code=status_code;self.request_id=request_id;self.evidence_id=evidence_id
         self.provider_code=provider_code
+        self.retry_after=retry_after
         super().__init__('Model HTTP request failed: '+str(status_code))
 
 class LLMTransportError(RuntimeError):
@@ -141,7 +155,7 @@ class MockLLM:
 
 class CompatibleLLM:
     name='live'
-    def __init__(self,*,budget_gate=None,step5_metadata=False,max_tokens=None):
+    def __init__(self,*,budget_gate=None,step5_metadata=False,max_tokens=None,transient_max_retries=None):
         self.key=os.getenv('LLM_API_KEY')
         self.model=os.getenv('LLM_MODEL')
         self.base=os.getenv('LLM_BASE_URL','https://api.openai.com/v1').rstrip('/')
@@ -149,6 +163,10 @@ class CompatibleLLM:
         if not self.model: raise ValueError('Live mode requires LLM_MODEL')
         self.timeout=float(os.getenv('LLM_TIMEOUT_SECONDS','30'))
         self.max_tokens=int(os.getenv('LLM_MAX_TOKENS','512')) if max_tokens is None else max_tokens
+        retries = int(os.getenv('LLM_TRANSIENT_MAX_RETRIES','0')) if transient_max_retries is None else int(transient_max_retries)
+        if not 0 <= retries <= 2:
+            raise ValueError('LLM_TRANSIENT_MAX_RETRIES must be in [0, 2]')
+        self._transient_max_retries=retries
         thinking=os.getenv('LLM_ENABLE_THINKING')
         if thinking not in (None,'true','false'):
             raise ValueError('LLM_ENABLE_THINKING must be true or false')
@@ -190,7 +208,22 @@ class CompatibleLLM:
             raise BudgetStopped('Live LLM requires a configured persistent budget ledger (LLM_BUDGET_LEDGER or explicit budget_gate)')
         if self.max_tokens > gate.output_reservation:
             raise BudgetStopped('LLM_MAX_TOKENS exceeds output reservation')
-        return gate.run(prompt,self._send_once,model=self.model,endpoint=self.base,enable_thinking=self.enable_thinking)
+        return gate.run(prompt,self._send_with_retry,model=self.model,endpoint=self.base,enable_thinking=self.enable_thinking)
+
+    def _send_with_retry(self,prompt):
+        retries = 0 if self._step5_metadata else self._transient_max_retries
+        for attempt in range(retries + 1):
+            try:
+                return self._send_once(prompt)
+            except LLMHTTPError as exc:
+                if exc.status_code != 429 or attempt >= retries:
+                    raise
+                delay = exc.retry_after if exc.retry_after is not None else 0.05 * (2 ** attempt)
+                time.sleep(min(delay, 2.0))
+            except Exception as exc:
+                if getattr(exc, 'category', None) not in ('open_timeout', 'connection_refused', 'connection_reset') or attempt >= retries:
+                    raise
+                time.sleep(min(0.05 * (2 ** attempt), 2.0))
 
     def _send_once(self,prompt):
         payload={'model':self.model,'messages':[{'role':'user','content':prompt}],'temperature':0,'max_tokens':self.max_tokens}
@@ -222,7 +255,7 @@ class CompatibleLLM:
                 outcome=('ok' if status_=='response_received' else 'http_error' if status_=='http_error'
                          else 'invalid_response' if status_=='invalid_response'
                          else 'timeout' if ('timeout' in error_type.lower() or fields.get('category','').endswith('_timeout')) else 'transport_error')
-                record_llm_call(outcome, time.perf_counter()-start)
+                record_llm_call(outcome, time.perf_counter()-start, fields.get('usage'))
             except Exception:
                 pass
             with (evidence_dir/(evidence_id+'.outcome.json')).open('x',encoding='utf-8') as stream:
@@ -256,7 +289,11 @@ class CompatibleLLM:
         except urllib.error.HTTPError as exc:
             headers=exc.headers or {}
             safe_id=headers.get('x-request-id') or headers.get('X-Request-Id')
-            record_outcome(status='http_error',status_code=exc.code,request_id=safe_id)
+            retry_after=_parse_retry_after(headers)
+            outcome_fields=dict(status='http_error',status_code=exc.code,request_id=safe_id)
+            if retry_after is not None:
+                outcome_fields['retry_after']=retry_after
+            record_outcome(**outcome_fields)
             code = None
             err_payload = None
             if self._step5_metadata:
@@ -271,7 +308,7 @@ class CompatibleLLM:
                     )
                 finally:
                     exc.close()
-            raise LLMHTTPError(exc.code,safe_id,evidence_id,code) from None
+            raise LLMHTTPError(exc.code,safe_id,evidence_id,code,retry_after=retry_after) from None
         except Exception as exc:
             if self._step5_metadata and not isinstance(exc, (OSError, ValueError, http.client.HTTPException)):
                 raise
@@ -281,6 +318,7 @@ class CompatibleLLM:
             error_type = LLMTransportError if self._step5_metadata else RuntimeError
             error=error_type('Model transport or response failed: '+type(exc).__name__)
             error.request_id=request_id;error.evidence_id=evidence_id
+            error.phase=phase;error.category=category
             raise error from None
         try:
             choice=payload['choices'][0]

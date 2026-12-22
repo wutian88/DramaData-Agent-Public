@@ -16,6 +16,9 @@ from contextlib import contextmanager,closing
 import copy
 from pathlib import Path
 
+from governance.alerts import alert
+from governance.quality import evaluate, evaluate_warnings, reconcile
+from metrics.catalog import metric_table_dependencies
 from simulator.generate import generate_raw
 from warehouse.clean import SCHEMAS, clean
 from warehouse.transforms import statements
@@ -56,6 +59,7 @@ class Warehouse:
             con.execute("CREATE TABLE IF NOT EXISTS active_snapshot (storage TEXT PRIMARY KEY, version TEXT)")
             con.execute('CREATE TABLE IF NOT EXISTS publish_registry (table_name TEXT,dt TEXT,batch_id TEXT,status TEXT,published_at TEXT,version TEXT,PRIMARY KEY(table_name,dt,version))')
             con.execute("CREATE TABLE IF NOT EXISTS quality_results (version TEXT,rule TEXT,passed INTEGER,observed TEXT)")
+            con.execute("CREATE TABLE IF NOT EXISTS partition_stats (version TEXT,table_name TEXT,dt TEXT,row_count INTEGER,null_keys INTEGER,duplicates INTEGER,PRIMARY KEY(version,table_name,dt))")
 
     def _snapshot(self):
         if hasattr(self, "_pinned_snapshot"):
@@ -119,7 +123,8 @@ class Warehouse:
         if fail_quality: checks.append({"rule":"injected_failure","passed":False,"observed":1})
         accounting = reconcile(tables,ads)
         checks.append({"rule":"layer_reconciliation","passed":accounting["passed"],"observed":accounting["difference_cents"]})
-        result["quality"]["checks"] = checks; result["reconciliation"] = accounting
+        warnings = evaluate_warnings(tables, cleaning)
+        result["quality"]["checks"] = checks; result["quality"]["warnings"] = warnings; result["reconciliation"] = accounting
         passed = all(c["passed"] for c in checks)
         if passed and self.storage == "hdfs":
             from warehouse.spark_backend import publish_spark
@@ -133,9 +138,26 @@ class Warehouse:
             con.executemany("INSERT INTO quality_results VALUES (?,?,?,?)", [(version,c["rule"],int(c["passed"]),json.dumps(c["observed"])) for c in checks])
             dates = sorted({r["dt"] for t,rows in tables.items() if t != "dwd_users" for r in rows})
             con.executemany("INSERT INTO publish_registry VALUES (?,?,?,?,?,?)", [(t,dt,batch_id,result["status"],now if passed else None,version) for t in table_names for dt in dates])
+            table_rules = cleaning.get("table_rules") or {}
+            p_rows = []
+            for t in table_names:
+                col = "install_date" if t == "dwd_users" else "dt"
+                by_dt = {}
+                for r in tables.get(t, []):
+                    d = r.get(col)
+                    if d:
+                        by_dt[d] = by_dt.get(d, 0) + 1
+                all_dts = sorted(set(dates) | set(by_dt))
+                t_nulls = int((table_rules.get(t) or {}).get("null_key", 0))
+                t_dups = int((table_rules.get(t) or {}).get("deduplicated", 0))
+                for d in all_dts:
+                    p_rows.append((version, t, d, by_dt.get(d, 0), t_nulls, t_dups))
+            con.executemany("INSERT INTO partition_stats VALUES (?,?,?,?,?,?)", p_rows)
             if passed:
                 con.execute("INSERT INTO active_snapshot VALUES (?,?) ON CONFLICT(storage) DO UPDATE SET version=excluded.version", (self.storage,version))
         (self.root/"last_build.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
+        if passed and warnings:
+            alert(f"Warehouse quality warnings for {batch_id}: " + ", ".join(w["rule"] for w in warnings), self.root)
         if not passed:
             alert(f"Warehouse quality gate failed for {batch_id}; active snapshot unchanged",self.root)
             raise ValueError("quality gate failed: "+", ".join(c["rule"] for c in checks if not c["passed"]))
@@ -235,4 +257,119 @@ class Warehouse:
         snapshot = self._snapshot()
         if not snapshot: raise ValueError("No published snapshot")
         return json.loads(snapshot["report"])
+
+    def inspect_freshness_and_quality(self, metric_id, start, end, *, expected_as_of=None):
+        """Inspect batch completion, per-table freshness, partition continuity, and quality warnings on pinned snapshot."""
+        snapshot = self._snapshot()
+        if not snapshot:
+            return {"status": "quality_failed", "reason": "no_published_snapshot", "stale_tables": {}, "missing_partitions": {}, "failed_rules": ["no_published_snapshot"], "latest_build_failed": False, "quality_warnings": []}
+        version = snapshot["version"]
+        deps = metric_table_dependencies(metric_id)
+        dep_tables = [t for t, _ in deps]
+        report = json.loads(snapshot["report"]) if snapshot.get("report") else {}
+        with self._connect_registry() as con:
+            failed_rows = con.execute("SELECT rule FROM quality_results WHERE version=? AND passed=0", (version,)).fetchall()
+            failed_rules = [r["rule"] for r in failed_rows]
+            newer_failed = con.execute(
+                "SELECT 1 FROM snapshots WHERE storage=? AND created_at > ? AND status='failed' LIMIT 1",
+                (self.storage, snapshot["created_at"]),
+            ).fetchone()
+            latest_build_failed = bool(newer_failed)
+            if snapshot.get("status") != "published" or failed_rules:
+                return {"status": "quality_failed", "reason": "quality_check_failed", "stale_tables": {}, "missing_partitions": {}, "failed_rules": failed_rules or [snapshot.get("status", "failed")], "latest_build_failed": latest_build_failed, "quality_warnings": []}
+            p_rows = con.execute(
+                "SELECT table_name, dt, row_count FROM partition_stats WHERE version=?",
+                (version,),
+            ).fetchall()
+            reg_rows = con.execute(
+                "SELECT table_name, dt, status FROM publish_registry WHERE version=?",
+                (version,),
+            ).fetchall()
+
+        stats_by_table = {}
+        for r in p_rows:
+            stats_by_table.setdefault(r["table_name"], {})[r["dt"]] = int(r["row_count"])
+        reg_by_table = {}
+        for r in reg_rows:
+            reg_by_table.setdefault(r["table_name"], {})[r["dt"]] = r["status"]
+
+        has_reg = bool(reg_by_table)
+        has_stats = bool(stats_by_table)
+        all_reg_dts = [d for tr in reg_by_table.values() for d, st in tr.items() if st == "published"]
+        all_stat_dts = [d for t, ts in stats_by_table.items() if t != "dwd_users" for d in ts]
+        batch_min_dt = min(all_reg_dts) if all_reg_dts else (min(all_stat_dts) if all_stat_dts else None)
+        if (not has_reg and not has_stats) or batch_min_dt is None:
+            return {
+                "status": "quality_failed",
+                "reason": "metadata_missing",
+                "stale_tables": {},
+                "missing_partitions": {},
+                "failed_rules": ["missing_snapshot_metadata"],
+                "latest_build_failed": latest_build_failed,
+                "quality_warnings": [],
+            }
+
+        from datetime import timedelta
+        s_date = date.fromisoformat(start)
+        e_date = date.fromisoformat(end)
+        window_days = [(s_date + timedelta(days=i)).isoformat() for i in range((e_date - s_date).days + 1)]
+        has_pre_batch_dates = any(d < batch_min_dt for d in window_days)
+        target_end = max(end, expected_as_of) if expected_as_of else end
+
+        stale_tables = {}
+        missing_partitions = {}
+        missing_metadata = []
+        for table in dep_tables:
+            t_stats = stats_by_table.get(table)
+            t_reg = reg_by_table.get(table, {})
+            published_dts = [d for d, st in t_reg.items() if st == "published"]
+            if published_dts:
+                table_max_dt = max(published_dts)
+                if table_max_dt < target_end:
+                    stale_tables[table] = table_max_dt
+                for d in window_days:
+                    if batch_min_dt <= d <= table_max_dt and (t_reg.get(d) != "published" or (t_stats is not None and d not in t_stats)):
+                        missing_partitions.setdefault(table, []).append(d)
+            elif not has_reg and t_stats is not None:
+                table_max_dt = max(t_stats) if t_stats else ""
+                if not table_max_dt or table_max_dt < target_end:
+                    stale_tables[table] = table_max_dt or "none"
+                for d in window_days:
+                    if batch_min_dt <= d <= table_max_dt and d not in t_stats:
+                        missing_partitions.setdefault(table, []).append(d)
+            else:
+                missing_metadata.append(f"missing_publish_metadata:{table}")
+
+        if missing_metadata:
+            return {
+                "status": "quality_failed",
+                "reason": "metadata_missing",
+                "stale_tables": stale_tables,
+                "missing_partitions": missing_partitions,
+                "failed_rules": missing_metadata,
+                "latest_build_failed": latest_build_failed,
+                "quality_warnings": [],
+            }
+
+        raw_warnings = (report.get("quality") or {}).get("warnings") or []
+        warnings = [w for w in raw_warnings if not w.get("table") or w["table"] in dep_tables]
+        if latest_build_failed:
+            warnings.append({"rule": "latest_build_failed", "observed": 1})
+
+        if missing_partitions:
+            status = "missing_partition"
+        elif stale_tables:
+            status = "delayed"
+        else:
+            status = "ok"
+
+        return {
+            "status": status,
+            "stale_tables": stale_tables,
+            "missing_partitions": missing_partitions,
+            "failed_rules": [],
+            "latest_build_failed": latest_build_failed,
+            "quality_warnings": warnings,
+            "has_pre_batch_dates": has_pre_batch_dates,
+        }
 

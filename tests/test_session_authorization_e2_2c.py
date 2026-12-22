@@ -70,6 +70,9 @@ class _SpyWarehouse:
     def status(self):
         return self._inner.status()
 
+    def inspect_freshness_and_quality(self, *args, **kwargs):
+        return self._inner.inspect_freshness_and_quality(*args, **kwargs)
+
     def read_snapshot(self):
         parent = self
 
@@ -87,6 +90,9 @@ class _SpyWarehouse:
 
                     def status(self):
                         return snap.status()
+
+                    def inspect_freshness_and_quality(self, *args, **kwargs):
+                        return snap.inspect_freshness_and_quality(*args, **kwargs)
 
                     def query(self, *args, **kwargs):
                         parent.query_calls += 1

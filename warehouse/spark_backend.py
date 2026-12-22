@@ -51,7 +51,9 @@ def _run(args, timeout=180, log_file=None):
         else:
             result = subprocess.run(args,capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=timeout)
             output = result.stdout+result.stderr
-    except (OSError,subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError(f"HDFS/Spark query timeout: {exc}") from exc
+    except OSError as exc:
         raise RuntimeError(f"HDFS/Spark unavailable: {exc}") from exc
     if result.returncode:
         raise RuntimeError("HDFS/Spark command failed: "+output[-6000:])
