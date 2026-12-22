@@ -1,8 +1,10 @@
 # DramaData Agent
 
-短剧业务场景的数据问答与知识检索系统（个人工程项目，全部采用合成数据，非企业生产环境部署）。
+面向短剧运营的智能问数与知识检索个人项目。使用合成数据，可在本地运行离线演示，无需模型 API Key。
 
-系统结合确定性语义层、受控 Text-to-SQL、混合检索 RAG、四角色 RBAC 鉴权、Fail-Closed 会话/Trace/HITL 安全控制，以及 PostgreSQL/SQLite 双后端与 HDFS/Spark 分层数仓流水线，支持本地零外部模型成本离线运行与演示。
+例如，运营问「昨天新增用户是多少？」系统先确认用户是否有权查询，再检查指标依赖的分区是否已发布。数据完整时才计算人数；缺少必要分区时提示数据未就绪，避免把缺数误报成零新增。
+
+[离线验证](#verify) · [并发压测](#load) · [验证边界](#limits)
 
 ---
 
@@ -50,6 +52,8 @@ python -m venv .venv
 python -m pip install -r requirements-tested.txt -r requirements-knowledge.txt
 ```
 
+<a id="verify"></a>
+
 ### 1. 运行全套离线测试
 ```bash
 python -m pytest -q
@@ -62,16 +66,59 @@ python -m pytest -q
 python -m scripts.public_showcase_demo
 ```
 
+演示会自动检查 SQL 问数、知识引用、越权拒答、双指标对比、跨用户访问会话返回 403、人工审核工单权限。可对照[演示脚本](scripts/public_showcase_demo.py)中的断言查看预期行为。
+
 ### 3. 启动本地 FastAPI 服务与 Streamlit 界面（合成仓库）
 ```bash
 # 先构建本地合成数仓与知识库演示索引（全部使用合成数据，无需外网 API Key）
 python -m warehouse.runner pipeline --profile smoke --storage local
 python -m scripts.knowledge build --embedding fake --store data/knowledge_store
 
-# 启动服务与前端
+# 在两个终端分别启动 API 和前端
 uvicorn agent.api:create_app --factory --host 127.0.0.1 --port 8018
 streamlit run app/main.py
 ```
+
+---
+
+## 验证结果与源码入口
+
+公开代码版本 [c9bd08f](https://github.com/wutian88/DramaData-Agent-Public/commit/c9bd08fdf3b8a806bda8224a4549451cdb5c25b6) 在独立 Python 环境中完成离线回归，**1641 项通过、35 项跳过、4 项预期失败、0 项失败**，另有 1 条依赖弃用警告。6 条 Mock 演示链路全部通过。测试使用合成数据和模拟模型，无法据此推算真实模型的问数准确率。
+
+| 想核对的问题 | 实现 | 可运行的测试 |
+|---|---|---|
+| 检索结果怎样合并？ | [RRF 融合](agent/knowledge/service.py#L339-L346)按每路排名累加倒数分数 | [知识检索](tests/test_knowledge_retrieval.py) |
+| 能否把缺失分区当作零？ | [快照检查](warehouse/engine.py)与[问数拦截](agent/data_checks.py) | [首日缺失、真实零值与恢复](tests/test_freshness_quality_checks.py) |
+| 角色变更后能否重放历史请求？ | [会话鉴权](agent/session_auth.py) | [会话权限回归](tests/test_session_authorization_e2_2c.py) |
+| 如何定位超时？ | [阶段日志和指标](agent/observability.py) | [监控测试](tests/test_stage_monitor.py)与[故障注入](tests/test_fault_injection_phase4.py) |
+
+<a id="load"></a>
+
+## 本地并发压测
+
+**10 并发下，增加查询槽位和排队时间后，有效回答从每秒 40.27 次升至 53.60 次，成功请求 P95 也从 202 ms 增至 378 ms。** 在 50 并发下，同一调优配置仍有 558/750 次请求被限流。项目保留本地默认值 4 槽、0 ms 等待。
+
+以下为研发期间的本地短时实验，未在公开提交上重新压测。Windows 11、Python 3.13.3、20 个逻辑处理器、单 worker、本地合成快照、Mock 模型。下表列出各配置的三轮合计请求数，QPS 为三轮均值 ± 样本标准差，P95 为各轮有效回答延迟的第 95 百分位数的均值。
+
+| 并发 | 槽位 / 等待上限 ms | 有效回答 / 请求 | HTTP 429 | 有效率 | 有效 QPS | P95 ms |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10 | 4 / 0 | 88/300 | 212 | 29.3% | 40.27 ± 3.40 | 202 |
+| 10 | 4 / 200 | 180/300 | 120 | 60.0% | 45.93 ± 3.42 | 250 |
+| 10 | 8 / 200 | 300/300 | 0 | 100.0% | 53.60 ± 0.89 | 378 |
+| 30 | 4 / 0 | 73/450 | 377 | 16.2% | 38.47 ± 0.96 | 241 |
+| 30 | 4 / 200 | 73/450 | 377 | 16.2% | 35.31 ± 4.32 | 339 |
+| 30 | 8 / 200 | 156/450 | 294 | 34.7% | 45.47 ± 3.80 | 497 |
+| 50 | 4 / 0 | 91/750 | 659 | 12.1% | 35.10 ± 2.16 | 303 |
+| 50 | 4 / 200 | 101/750 | 649 | 13.5% | 34.45 ± 5.05 | 422 |
+| 50 | 8 / 200 | 192/750 | 558 | 25.6% | 44.66 ± 3.34 | 620 |
+
+### 如何按相同口径做对照实验
+
+1. 按上文启动本地 API。每轮配置启动前设置 `MAX_CONCURRENT_QUERIES` 和 `QUERY_QUEUE_WAIT_MS`，保持数据快照、身份和模型模式一致。
+2. 对 `POST /ask` 循环发送「付费总额」「最近7天日活跃用户，按渠道」「昨天新用户数」。先用同一快照独立计算预期值。每组配置预热 12 次，再分别用 10、30、50 个并发客户端发送 100、150、250 次请求，每档重复 3 轮。
+3. 仅当 HTTP 200、`behavior=answer` 且指标与结果值匹配时计入有效回答。每轮有效回答数除以整轮耗时得到有效 QPS。单独记录 429 和其他错误，不能将快速拒绝计入成功吞吐。
+
+共 4500 次请求，其中 1254 次有效、3246 次限流。三道固定题和短时间窗口只能说明本机限流与延迟的取舍。压测脚本和逐请求日志未随公开仓发布，以上步骤供复核实验设计。
 
 ---
 
@@ -88,11 +135,13 @@ streamlit run app/main.py
 
 ---
 
+<a id="limits"></a>
+
 ## 已知限制与声明
 
 1. **合成业务数据**：项目内全部指标数据、表记录与文档语料均为公开展示与教学研究编写的合成数据，不涉及真实企业数据或线上生产流量。
 2. **验证与评测边界**：
-   - 公开展示仓在独立隔离虚拟环境中已完成 **`1641 passed, 35 skipped, 4 xfailed, 1 warning`**（`0 failed`）全量离线回归及 `scripts.public_showcase_demo` **6 链路闭环演示（`6/6`）**，均基于 `LLM_MODE=mock` 与确定性假嵌入运行。
+   - 研发环境另行验证了隔离 PostgreSQL 和 Qdrant TLS。HDFS/Spark 原生验证在最后两处代码修复前完成，当前公开版未重跑完整实库链路。
    - 如需接入真实模型或外部向量服务，须自行配置本地 API Key 并显式开启相关开关；不得将公开仓离线通过率包装为真实模型效果或生产环境指标。
 3. **可选依赖环境与 HDFS/Spark `datanode` 内存覆盖建议**：
    - 完整 PostgreSQL + Qdrant TLS 集成测试及 HDFS/Spark 原生集成测试需在启动对应 Docker 服务并设置隔离环境变量后运行，未启用时相关用例按环境条件自动跳过（`35 skipped`）。
