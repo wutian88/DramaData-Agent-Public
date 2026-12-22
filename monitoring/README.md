@@ -24,7 +24,7 @@ $tsdb=Join-Path $env:TEMP ("dramadata-prom-"+[guid]::NewGuid())
 prometheus --config.file=monitoring/prometheus/prometheus.yml --web.listen-address=127.0.0.1:9090 --storage.tsdb.path="$tsdb"
 ```
 
-打开 http://127.0.0.1:9090/targets 确认 dramadata-api 为 UP。[告警规则](prometheus/alerts.yml)检查近 30 秒 5xx 与 429 合计占比超过 10%、抓取失败及阶段 P95 超过 1 秒。持续 2 秒的触发条件便于演示。未配置外部通知。
+打开 http://127.0.0.1:9090/targets 确认 dramadata-api 为 UP。[告警规则](prometheus/alerts.yml)检查近 30 秒 5xx 与 429 合计占比超过 10%、抓取失败及阶段 P95 超过 1 秒。2 秒抓取、2 秒规则评估和持续 2 秒的触发条件仅用于演示，不建议直接沿用到生产环境。未配置外部通知。
 
 ## 3. 启动独立 Grafana
 
@@ -64,8 +64,9 @@ $body=[Text.Encoding]::UTF8.GetBytes('{"question":"最近7天DAU是多少"}')
 |---|---|
 | Request Rate | 按路由和状态码显示每秒请求数，包含限流响应 |
 | Error Rate | 5xx 和 429 占所有 HTTP 请求的比例，须同时确认目标在线 |
-| Stage P95 / P99 | 过去一分钟各阶段直方图的估计分位数，单位秒。嵌套阶段不能直接相加 |
+| Stage P95 | 过去一分钟各阶段耗时的第 95 百分位估计值，单位秒 |
+| Stage P99 | 同一窗口的第 99 百分位估计值，单位秒。嵌套阶段不能直接相加 |
 | Model Calls | 按结果统计模型调用速率 |
 | Model Token Usage | 过去五分钟供应商报告的输入、输出用量增量 |
 
-本地复核使用 Prometheus 3.17.0、Grafana 11.4.0 和公开仓 API 的隔离合成快照。promtool 通过，三条规则加载配置校验通过，抓取目标为 UP。通过 Grafana 数据源代理执行六条 PromQL 均成功，QPS 和错误率返回序列，P95 和 P99 各返回六个阶段。Mock 下最后两个面板无序列，不能由此推断真实模型调用量或成本。此前隔离演练单独验证过错误率告警触发和恢复，本次没有重演全部告警。
+本地复核使用 Prometheus 3.17.0、Grafana 11.4.0 和公开仓 API 的隔离合成快照。promtool 通过，三条规则加载配置校验通过，抓取目标为 UP。已通过环境变量 DRAMADATA_DASHBOARDS 加载看板。通过 Grafana 数据源代理执行六条 PromQL 均成功，QPS 和错误率返回序列，P95 和 P99 各返回六个阶段。Mock 下最后两个面板无序列，不能由此推断真实模型调用量或成本。此前隔离演练单独验证过错误率告警触发和恢复，本次没有重演全部告警。
