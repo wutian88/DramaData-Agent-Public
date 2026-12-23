@@ -113,9 +113,19 @@ def generate_docs():
     (ROOT.parent/'docs/metrics.md').write_text('\n'.join(lines),encoding='utf-8')
 
 
+_CATALOG_VERSION_CACHE = (None, None)
+
+
 def catalog_version():
+    global _CATALOG_VERSION_CACHE
     import hashlib
-    return hashlib.sha256(json.dumps(catalog,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+    payload = json.dumps(catalog, ensure_ascii=False, sort_keys=True)
+    cached_payload, cached_digest = _CATALOG_VERSION_CACHE
+    if cached_payload == payload and cached_digest is not None:
+        return cached_digest
+    digest = hashlib.sha256(payload.encode()).hexdigest()
+    _CATALOG_VERSION_CACHE = (payload, digest)
+    return digest
 
 
 def metric_table_dependencies(metric_id):

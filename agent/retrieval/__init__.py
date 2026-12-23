@@ -1,12 +1,15 @@
 """Local FAISS retrieval. Token hashing is deterministic and nonsemantic."""
 import hashlib
 import re
+import threading
 import numpy as np
 import faiss
-from metrics.catalog import catalog
-from agent.auth import allowed_metric, visible_tables
+from metrics.catalog import catalog, catalog_version
+from agent.auth import allowed_metric, policy_version, visible_tables
 
 DIM=256
+_INDEX_CACHE = {}
+_INDEX_CACHE_LOCK = threading.Lock()
 
 def embedding(text):
     vector=np.zeros(DIM,dtype='float32')
@@ -21,24 +24,43 @@ def embedding(text):
 
 from agent.observability import timed_stage
 
+def _cached_index(principal, schema_only):
+    # Filter documents BEFORE constructing/querying index. Unauthorized docs are never embedded.
+    c_ver = catalog_version()
+    p_ver = policy_version()
+    # Include embedding function object so tests monkeypatching module.embedding still observe calls.
+    key = (c_ver, p_ver, principal.role, bool(schema_only), embedding)
+    with _INDEX_CACHE_LOCK:
+        cached = _INDEX_CACHE.get(key)
+        if cached is not None:
+            return cached
+    visible = [m for m in catalog.values() if allowed_metric(principal, m['name'])]
+    docs = []
+    if not schema_only:
+        docs += [dict(kind='metric', metric=m['name'], definition=m['definition'], labels=[m['name'], m['display_name'], *m['synonyms']], text=m['name'] + ' ' + m['display_name'] + ' ' + ' '.join(m['synonyms']) + ' ' + m['definition']) for m in visible]
+    for table, columns in visible_tables(principal).items():
+        docs += [dict(kind='schema', table=table, text=table + ' 表字段 ' + ' '.join(sorted(columns)))]
+    index = None
+    if docs:
+        index = faiss.IndexFlatIP(DIM)
+        index.add(np.stack([embedding(d['text']) for d in docs]))
+    entry = (docs, [m['name'] for m in visible] if not schema_only else [], len(catalog) - len(visible), index)
+    with _INDEX_CACHE_LOCK:
+        if len(_INDEX_CACHE) >= 32:
+            _INDEX_CACHE.clear()
+        _INDEX_CACHE[key] = entry
+    return entry
+
 @timed_stage("catalog")
 def retrieve(question,principal,k=8,schema_only=False):
-    # Filter documents BEFORE constructing/querying index. Unauthorized docs are never embedded.
-    docs=[]
-    visible=[m for m in catalog.values() if allowed_metric(principal,m['name'])]
-    if not schema_only:
-        docs += [dict(kind='metric',metric=m['name'],definition=m['definition'],labels=[m['name'],m['display_name'],*m['synonyms']],text=m['name']+' '+m['display_name']+' '+' '.join(m['synonyms'])+' '+m['definition']) for m in visible]
-    for table,columns in visible_tables(principal).items():
-        docs += [dict(kind='schema',table=table,text=table+' 表字段 '+ ' '.join(sorted(columns)))]
-    if not docs: return dict(documents=[],indexed_metrics=[],backend='faiss-token-hash-baseline',excluded_metric_count=len(catalog)-len(visible),indexed_document_count=len(docs))
-    index=faiss.IndexFlatIP(DIM)
-    index.add(np.stack([embedding(d['text']) for d in docs]))
+    docs, indexed_metrics, excluded_count, index = _cached_index(principal, schema_only)
+    if not docs: return dict(documents=[],indexed_metrics=[],backend='faiss-token-hash-baseline',excluded_metric_count=excluded_count,indexed_document_count=0)
     scores,ids=index.search(embedding(question)[None,:],min(k,len(docs)))
     found=[dict(docs[int(i)],score=float(s)) for i,s in zip(ids[0],scores[0])]
     lexical=[dict(d,score=1.0,exact_label=True) for d in docs if d.get('kind')=='metric' and any(label.casefold() in question.casefold() for label in d['labels'])]
     seen={d['metric'] for d in lexical}
     found=(lexical+[d for d in found if d.get('metric') not in seen])[:k]
-    return dict(documents=found,indexed_metrics=[m['name'] for m in visible] if not schema_only else [],backend='faiss-token-hash-baseline',excluded_metric_count=len(catalog)-len(visible),indexed_document_count=len(docs))
+    return dict(documents=found,indexed_metrics=list(indexed_metrics),backend='faiss-token-hash-baseline',excluded_metric_count=excluded_count,indexed_document_count=len(docs))
 
 
 def cache_key(principal,question,warehouse_version):

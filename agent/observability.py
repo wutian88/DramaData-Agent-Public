@@ -267,6 +267,35 @@ def record_data_check(pipeline, status, *, metric=None, warning_count=0):
         log_event('ask.data_check', pipeline=pipeline, status=status, metric=metric, warning_count=warning_count)
 
 
+_ALLOWED_KNOWLEDGE_BEHAVIORS = frozenset({'answer', 'refuse', 'clarify', 'error', 'unknown'})
+
+
+def record_knowledge_outcome(behavior, reason_code, *, citation_count=0, degraded=False):
+    cit_label = 'present' if citation_count > 0 else 'empty'
+    beh_raw = str(behavior or 'unknown')
+    beh_label = beh_raw if beh_raw in _ALLOWED_KNOWLEDGE_BEHAVIORS else 'other'
+    reason_label = str(reason_code or 'NONE')
+    REGISTRY.inc(
+        'dramadata_knowledge_outcomes_total',
+        (('behavior', beh_label), ('reason_code', reason_label), ('citations', cit_label)),
+        help_text='Knowledge retrieval outcomes by behavior, reason code and citation presence',
+    )
+    if degraded:
+        REGISTRY.inc(
+            'dramadata_knowledge_degraded_total',
+            (('reason_code', reason_label),),
+            help_text='Degraded knowledge retrieval calls',
+        )
+    if current_request_id():
+        log_event(
+            'ask.knowledge',
+            behavior=beh_label,
+            reason_code=reason_label,
+            citation_count=int(citation_count),
+            degraded=bool(degraded),
+        )
+
+
 def parse_prometheus(text):
     """Parse the exposition produced by render() into {(name, labels frozenset): value}."""
     samples = {}
@@ -284,7 +313,7 @@ def parse_prometheus(text):
     return samples
 
 
-def timed_stage(stage):
+def timed_stage(stage, *, classify_outcome=None):
     # Synchronous stages have inclusive timings. Only instrument bound requests.
     def decorate(fn):
         @functools.wraps(fn)
@@ -293,8 +322,17 @@ def timed_stage(stage):
                 return fn(*args, **kwargs)
             start = time.perf_counter()
             outcome = 'ok'
+            result = None
             try:
-                return fn(*args, **kwargs)
+                result = fn(*args, **kwargs)
+                if classify_outcome is not None:
+                    try:
+                        classified = classify_outcome(result)
+                        if isinstance(classified, str) and classified:
+                            outcome = classified
+                    except Exception:
+                        pass
+                return result
             except Exception as exc:
                 outcome = 'timeout' if isinstance(exc, TimeoutError) else 'error'
                 raise

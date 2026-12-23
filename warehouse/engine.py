@@ -26,6 +26,47 @@ from governance.quality import evaluate, reconcile
 from governance.alerts import alert
 
 _LOCKS = {}; _LOCKS_GUARD = threading.Lock()
+_DUCK_POOL = {}
+_DUCK_POOL_LOCK = threading.Lock()
+_DUCK_POOL_MAX_IDLE = 4
+
+
+def _checkout_duckdb(path: str):
+    import duckdb
+    with _DUCK_POOL_LOCK:
+        bucket = _DUCK_POOL.get(path)
+        if bucket:
+            con = bucket.pop()
+            if not bucket:
+                del _DUCK_POOL[path]
+            return con
+    return duckdb.connect(path, read_only=True, config={"enable_external_access": False})
+
+
+def _checkin_duckdb(path: str, con, *, broken: bool = False):
+    if broken:
+        try:
+            con.close()
+        except Exception:
+            pass
+        return
+    evict = []
+    with _DUCK_POOL_LOCK:
+        bucket = _DUCK_POOL.setdefault(path, [])
+        if len(bucket) < _DUCK_POOL_MAX_IDLE:
+            bucket.append(con)
+        else:
+            evict.append(con)
+        while len(_DUCK_POOL) > 8:
+            oldest = next((k for k in _DUCK_POOL if k != path), None)
+            if oldest is None:
+                break
+            evict.extend(_DUCK_POOL.pop(oldest, []))
+    for old_con in evict:
+        try:
+            old_con.close()
+        except Exception:
+            pass
 
 
 def json_value(v):
@@ -221,8 +262,8 @@ class Warehouse:
             remaining = overall_deadline-time.monotonic() if overall_deadline is not None else None
             if remaining is not None and remaining<=0: raise TimeoutError("Whole query deadline exceeded")
             return query_spark(self.root,snapshot["path"],sql,timeout,max_rows,max_bytes,guarded=guarded,deadline_seconds=remaining)
-        import duckdb
-        con = duckdb.connect(snapshot["path"],read_only=True,config={"enable_external_access":False})
+        con = _checkout_duckdb(snapshot["path"])
+        broken = False
         expired = threading.Event()
         def cancel_query():
             expired.set()
@@ -240,10 +281,13 @@ class Warehouse:
             rows = [{k:json_value(v) for k,v in zip(columns,r)} for r in fetched]
             if len(json.dumps(rows,ensure_ascii=False).encode())>max_bytes: raise ValueError("Result byte limit exceeded")
             return rows
+        except Exception:
+            broken = True
+            raise
         finally:
             timer.cancel()
             if timer.ident is not None: timer.join(timeout=1)
-            con.close()
+            _checkin_duckdb(snapshot["path"], con, broken=broken or expired.is_set() or timer.is_alive())
 
     def query_many(self,queries,timeout=30,max_rows=10000000,max_bytes=2000000000,guarded=False):
         """Batch trusted diagnostics pinned to one published version."""

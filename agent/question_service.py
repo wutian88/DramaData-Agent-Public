@@ -200,26 +200,75 @@ def build_question_service(*, state, application_state, warehouse, routing_activ
                         planned = plan_live_question(question, user, asof, session=previous, allow_direct_sql=False)
                     except SessionContextForbiddenError:
                         raise HTTPException(403, SESSION_CONTEXT_FORBIDDEN_MESSAGE) from None
+                    evidence_box = {}
+                    ev_thread = None
+                    prefetch_alive = False
                     if planned['status'] == 'terminal':
                         ensure_legacy_session(sid, user.user_id, now)
                         result = planned['result']
                         batch = warehouse.current_batch()
+                        evidence = None
                     else:
                         acquired = capacity.acquire()
                         if not acquired:
                             raise HTTPException(429, '并发名额已满')
                         ensure_legacy_session(sid, user.user_id, now)
-                        with warehouse.read_snapshot() as snapshot:
-                            result = execute_planned_metric(planned, user, snapshot, variant='C')
-                            batch = snapshot.current_batch()
+                        planned_metric = planned.get('metric')
+                        if planned_metric:
+                            parent_rid = obs.current_request_id()
+                            def _prefetch_evidence():
+                                tok = obs.bind_request_id(parent_rid) if parent_rid else None
+                                try:
+                                    evidence_box['res'] = explain(planned_metric, user, retriever=knowledge_retriever)
+                                except Exception as exc:
+                                    evidence_box['err'] = exc
+                                finally:
+                                    if tok is not None:
+                                        obs.reset_request_id(tok)
+                            ev_thread = threading.Thread(target=_prefetch_evidence, daemon=True)
+                            ev_thread.start()
+                        try:
+                            with warehouse.read_snapshot() as snapshot:
+                                result = execute_planned_metric(planned, user, snapshot, variant='C')
+                                batch = snapshot.current_batch()
+                        finally:
+                            if acquired:
+                                capacity.release()
+                                acquired = False
+                        if ev_thread is not None:
+                            ev_thread.join(timeout=10.0)
+                            prefetch_alive = ev_thread.is_alive()
+                            if prefetch_alive and obs.current_request_id():
+                                obs.log_event('ask.knowledge_prefetch', outcome='timeout')
+                        if 'err' in evidence_box and obs.current_request_id():
+                            obs.log_event('ask.knowledge_prefetch', outcome='error',
+                                          error_type=type(evidence_box['err']).__name__)
+                        evidence = (
+                            evidence_box.get('res')
+                            if result['behavior'] == 'answer' and result.get('metric') == planned_metric
+                            else None
+                        )
                     result['citations'] = []
                     if result['behavior'] == 'answer':
                         if acquired:
                             capacity.release()
                             acquired = False
-                        evidence = explain(result['metric'], user, retriever=knowledge_retriever)
-                        if evidence['behavior'] == 'answer':
+                        if evidence is None and 'err' not in evidence_box and not prefetch_alive:
+                            evidence = explain(result['metric'], user, retriever=knowledge_retriever)
+                        attached = isinstance(evidence, dict) and evidence.get('behavior') == 'answer'
+                        if attached:
                             result['citations'] = evidence['citations']
+                        reason_code = next(
+                            (x.get('reason_code') for x in reversed((evidence or {}).get('trace') or []) if isinstance(x, dict) and x.get('reason_code')),
+                            'PREFETCH_ERROR' if 'err' in evidence_box else ('PREFETCH_TIMEOUT' if prefetch_alive else None),
+                        )
+                        if obs.current_request_id():
+                            obs.log_event(
+                                'ask.knowledge_citation',
+                                attached=bool(attached),
+                                citation_count=len(result['citations']),
+                                reason_code=reason_code,
+                            )
             else:
                 acquired = capacity.acquire()
                 if not acquired:

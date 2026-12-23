@@ -83,11 +83,30 @@ def create_app(root=None, storage=None, *, warehouse=None, routing_enabled=None,
     if not 1 <= capacity_limit <= 16:
         raise ValueError('MAX_CONCURRENT_QUERIES must be in [1, 16]')
     capacity = QueryCapacity(capacity_limit, int(os.getenv('QUERY_QUEUE_WAIT_MS', '0')))
+    prewarmed_knowledge = False
     @asynccontextmanager
     async def lifespan(_app):
+        nonlocal prewarmed_knowledge
+        if knowledge_retriever is None:
+            pw = os.getenv('KNOWLEDGE_PREWARM', '')
+            should_prewarm = pw.strip().casefold() in {'1', 'true', 'yes', 'on'}
+            if should_prewarm:
+                try:
+                    from agent.knowledge.service import configured_service
+                    configured_service()
+                    prewarmed_knowledge = True
+                except Exception as exc:
+                    obs.log_event('knowledge.prewarm_failed', error_type=type(exc).__name__)
         try:
             yield
         finally:
+            if prewarmed_knowledge:
+                try:
+                    from agent.knowledge.service import close_configured_service
+                    close_configured_service()
+                except Exception:
+                    pass
+                prewarmed_knowledge = False
             if managed_state:
                 application_state.close()
 
@@ -151,11 +170,14 @@ def create_app(root=None, storage=None, *, warehouse=None, routing_enabled=None,
     def state():
         with closing(sqlite3.connect(state_path, timeout=10)) as con:
             con.row_factory = sqlite3.Row
+            if application_state is None:
+                con.execute('PRAGMA synchronous=NORMAL')
             with con:
                 yield con
 
     if application_state is None:
         with state() as con:
+            con.execute('PRAGMA journal_mode=WAL')
             con.executescript('''
             CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, owner TEXT NOT NULL,
               plan TEXT NOT NULL DEFAULT '{}', updated REAL NOT NULL);

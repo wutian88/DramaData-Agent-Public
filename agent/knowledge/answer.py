@@ -470,10 +470,43 @@ def _arbitrate_metric(query, wanted, chunks, principal, expected_index_id):
     return best[1] if best else None
 
 
-from agent.observability import timed_stage
+from agent.observability import record_knowledge_outcome, timed_stage
 
-@timed_stage("knowledge")
-def explain(query,principal,retriever=None):
+
+def _extract_reason_code(result):
+    for item in reversed(result.get('trace') or []):
+        if isinstance(item, dict) and item.get('reason_code'):
+            return str(item['reason_code'])
+    return None
+
+
+def _classify_explain_outcome(result):
+    if not isinstance(result, dict):
+        return 'error'
+    reason = _extract_reason_code(result)
+    if reason == REASON_RETRIEVAL_UNAVAILABLE:
+        return 'unavailable'
+    if result.get('degraded'):
+        return 'degraded'
+    return 'ok'
+
+
+@timed_stage("knowledge", classify_outcome=_classify_explain_outcome)
+def explain(query, principal, retriever=None):
+    result = _explain_impl(query, principal, retriever=retriever)
+    try:
+        record_knowledge_outcome(
+            result.get('behavior'),
+            _extract_reason_code(result),
+            citation_count=len(result.get('citations') or []),
+            degraded=bool(result.get('degraded')),
+        )
+    except Exception:
+        pass
+    return result
+
+
+def _explain_impl(query,principal,retriever=None):
     from . import retrieve
     base=dict(behavior='refuse',answer='知识库中没有相关说明。',rows=[],sql=None,
               metric=None,definition='',data_as_of=None,trace=[],plan={},mode='knowledge_offline',citations=[],

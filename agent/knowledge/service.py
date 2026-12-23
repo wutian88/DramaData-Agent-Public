@@ -86,13 +86,17 @@ class KnowledgeService:
 
     def _build_vector(self, start_timeout=None):
         spec=self._vector_spec
-        st=30 if start_timeout is None else min(30, max(0.001, float(start_timeout)))
         if spec['remote'] is not None:
+            st=30 if start_timeout is None else min(30, max(0.001, float(start_timeout)))
             return QdrantVectors(self.data['path'],spec['vector_path'],spec['dimensions'],
                 memory_bytes=spec['memory_bytes'],remote=spec['remote'],start_timeout=st)
         if spec['prepared']:
             from .derived import DerivedBoundedVectors
             return DerivedBoundedVectors(self.data['path'],spec['vector_path'],spec['embedder_version'])
+        vp = spec['vector_path']
+        uninit = (not vp.exists()) or (vp.is_dir() and not vp.is_symlink() and not any(vp.iterdir()))
+        default_st = 120 if uninit else 30
+        st = default_st if start_timeout is None else min(120, max(0.001, float(start_timeout)))
         return QdrantVectors(self.data['path'],spec['vector_path'],spec['dimensions'],
             memory_bytes=spec['memory_bytes'],start_timeout=st)
 
@@ -394,13 +398,26 @@ class KnowledgeService:
 
 _configured = None
 _configured_key = None
+_configured_failed_key = None
+_configured_failed_at = -float('inf')
+_configured_failed_exc = None
 _configure_lock = threading.Lock()
 _borrowed = {}
 _retired = set()
 
 
+def _init_retry_cooldown():
+    try:
+        val = float(os.getenv('KNOWLEDGE_INIT_RETRY_COOLDOWN_SECONDS', '5.0'))
+    except ValueError:
+        return 5.0
+    if not math.isfinite(val):
+        return 5.0
+    return min(300.0, max(0.0, val))
+
+
 def _configured_service_locked():
-    global _configured, _configured_key
+    global _configured, _configured_key, _configured_failed_key, _configured_failed_at, _configured_failed_exc
     from .backends import create_store
 
     base = Path(os.getenv('KNOWLEDGE_STORE', 'data/knowledge_store')).resolve()
@@ -411,10 +428,38 @@ def _configured_service_locked():
     stage2_policy = bool(remote_url) or _env_flag('KNOWLEDGE_STAGE2_POLICY')
     remote_key = os.getenv('KNOWLEDGE_STAGE2_QDRANT_KEY') if remote_url else None
     ca_file = os.getenv('KNOWLEDGE_STAGE2_QDRANT_CA') if remote_url else None
-    key = (str(base), backend, (index_path / 'CURRENT.json').read_bytes(), stage2_policy, remote_url, remote_key, ca_file)
+    cur_file = index_path / 'CURRENT.json'
+    cur_mtime = cur_file.stat().st_mtime_ns
+    cur_bytes = cur_file.read_bytes()
+    key = (str(base), backend, cur_bytes, stage2_policy, remote_url, remote_key, ca_file)
     if key != _configured_key:
-        store = create_store(backend, base, root)
-        replacement = KnowledgeService(store, stage2_policy=True) if stage2_policy else KnowledgeService(store)
+        fail_key = (key, cur_mtime)
+        cooldown = _init_retry_cooldown()
+        now = time.monotonic()
+        if (
+            cooldown > 0
+            and _configured_failed_key == fail_key
+            and _configured_failed_exc is not None
+            and (now - _configured_failed_at) < cooldown
+        ):
+            exc_cls, exc_msg = _configured_failed_exc
+            try:
+                rebuilt_exc = exc_cls(exc_msg)
+            except TypeError:
+                rebuilt_exc = RuntimeError(f'{exc_cls.__name__}: {exc_msg}')
+            raise rebuilt_exc
+        try:
+            store = create_store(backend, base, root)
+            replacement = KnowledgeService(store, stage2_policy=True) if stage2_policy else KnowledgeService(store)
+        except Exception as exc:
+            _configured_failed_key = fail_key
+            _configured_failed_at = time.monotonic()
+            _configured_failed_exc = (type(exc), str(exc))
+            LOG.warning(json.dumps(dict(event='knowledge.init_failed', error_type=type(exc).__name__, backend=backend), sort_keys=True))
+            raise
+        _configured_failed_key = None
+        _configured_failed_at = -float('inf')
+        _configured_failed_exc = None
         previous = _configured
         _configured, _configured_key = replacement, key
         if previous is not None:
@@ -423,6 +468,22 @@ def _configured_service_locked():
             else:
                 previous.close()
     return _configured
+
+
+def close_configured_service():
+    global _configured, _configured_key, _configured_failed_key, _configured_failed_at, _configured_failed_exc
+    with _configure_lock:
+        previous = _configured
+        _configured = None
+        _configured_key = None
+        _configured_failed_key = None
+        _configured_failed_at = -float('inf')
+        _configured_failed_exc = None
+        if previous is not None:
+            if _borrowed.get(previous, 0):
+                _retired.add(previous)
+            else:
+                previous.close()
 
 
 def configured_service():
