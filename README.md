@@ -79,11 +79,32 @@ uvicorn agent.api:create_app --factory --host 127.0.0.1 --port 8018
 streamlit run app/main.py
 ```
 
+本地 SQLite 应用状态库启用 WAL，连接使用 `synchronous=NORMAL`，以减少读写竞争和同步写入开销。系统崩溃或突然断电时，最近提交的事务可能丢失。对持久性要求更高时，可评估 `FULL` 或 PostgreSQL 状态后端。
+
 ---
 
 ## 验证结果与源码入口
 
-公开代码版本 [c9bd08f](https://github.com/wutian88/DramaData-Agent-Public/commit/c9bd08fdf3b8a806bda8224a4549451cdb5c25b6) 在独立 Python 环境中完成离线回归，**1641 项通过、35 项跳过、4 项预期失败、0 项失败**，另有 1 条依赖弃用警告。2026-12-23 同步原子向量索引构建、检索初始化失败冷却、引用与降级可观测性及显式开启预热（`KNOWLEDGE_PREWARM` 默认关闭）修复及对应测试后，在独立环境中复跑全量离线回归：**1648 项通过、36 项跳过、4 项预期失败、0 项失败**（2 条依赖弃用警告，新增 1 项跳过因未设置本地隔离知识库路径），6 条 Mock 演示链路全部通过。测试使用合成数据和模拟模型，无法据此推算真实模型的问数准确率。
+历史版本 [c9bd08f](https://github.com/wutian88/DramaData-Agent-Public/commit/c9bd08fdf3b8a806bda8224a4549451cdb5c25b6) 在独立 Python 环境中完成离线回归，**1641 项通过、35 项跳过、4 项预期失败、0 项失败**，另有 1 条依赖弃用警告。
+
+2026-12-23，[225f9db](https://github.com/wutian88/DramaData-Agent-Public/commit/225f9dbd3c2ac3e8d6815df5916ee36b5e8a30ca) 同步原子向量索引构建、检索初始化失败冷却、引用与降级可观测性及显式开启预热（`KNOWLEDGE_PREWARM` 默认关闭）修复及对应测试后，在独立环境中复跑全量离线回归：**1648 项通过、36 项跳过、4 项预期失败、0 项失败**（2 条依赖弃用警告，新增 1 项跳过因未设置本地隔离知识库路径），6 条 Mock 演示链路全部通过。测试使用合成数据和模拟模型，无法据此推算真实模型的问数准确率。
+
+### 单独复核 HTTP 引用
+
+2026-12-24 单独补跑了全量回归中跳过的同响应引用与权限测试。复用旧索引副本时检索不可用，日活回答缺少引用。用本仓脚本在新目录构建 fake 索引后，**1 项通过**。这次单测使用替代规划器，不调用真实模型，原全量统计保持不变。未配置含有效 `indexes-fake/CURRENT.json` 的知识库时该测试会跳过。
+
+在仓库根目录使用 PowerShell，可在当前终端中复核。
+
+```powershell
+$env:KNOWLEDGE_STORE = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+$env:LLM_ALLOW_LIVE = "0"
+$env:KNOWLEDGE_ALLOW_GEMINI = "0"
+$env:KNOWLEDGE_ALLOW_PAID = "0"
+python -m scripts.knowledge build --embedding fake --store $env:KNOWLEDGE_STORE
+if ($LASTEXITCODE -ne 0) { throw "Index build failed" }
+python -m pytest -q -rs tests/test_agt_next4_fixes.py::test_same_http_response_citation_matches_metric_and_permissions
+```
+
 
 | 想核对的问题 | 实现 | 可运行的测试 |
 |---|---|---|
@@ -100,7 +121,7 @@ streamlit run app/main.py
 |---|---|---|
 | [PostgreSQL Stage 1](tests/test_stage1_dau_pg_pilot.py) | 8 项通过 | DAU 试点，先生成本地合成快照并映射到测试夹具路径 |
 | [PostgreSQL Stage 2](tests/test_stage2_application_pg.py) 与 Qdrant | 13 项通过 | TLS 1.3 受信连接成功、非受信证书被拒；另做备份恢复，5 张表逐行一致 |
-| 会话、追踪、人工复核、运维签名及展示 | 404 项通过，1 项跳过 | 跳过项仅适用于 SQLite 的原始文本列 |
+| 会话、追踪、人工复核、运维签名及展示 | 404 项通过，1 项跳过 | 含公开仓专属的 [1 项端到端展示测试](tests/test_public_showcase_demo.py)。跳过项仅适用于 SQLite 的原始文本列 |
 | [HDFS/Spark 原生链路](scripts/hdfs_checks.py) | 10 项通过 | 流水线发布后按日期对账，预期和实际均为 193500 分，差额 0 分 |
 | 质量、新鲜度、容错、监控、权限和 API | 91 项通过 | 包含缺失分区、真实零值与访问控制场景 |
 
@@ -157,7 +178,7 @@ streamlit run app/main.py
 
 1. **合成业务数据**：项目内全部指标数据、表记录与文档语料均为公开展示与教学研究编写的合成数据，不涉及真实企业数据或线上生产流量。
 2. **验证与评测边界**：
-   - 实库结果仅适用于上述隔离环境。当前版本尚未完成真实模型端到端效果验收。
+   - 实库结果仅适用于上述隔离环境。公开提交 `225f9db` 未独立执行真实模型端到端效果验收。
    - 如需接入真实模型或外部向量服务，须自行配置本地 API Key 并显式开启相关开关；不得将公开仓离线通过率包装为真实模型效果或生产环境指标。
 3. **可选依赖环境与 HDFS/Spark `datanode` 内存覆盖建议**：
    - 完整 PostgreSQL + Qdrant TLS 集成测试及 HDFS/Spark 原生集成测试需在启动对应 Docker 服务并设置隔离环境变量后运行，未启用时相关用例按环境条件自动跳过（`35 skipped`）。
